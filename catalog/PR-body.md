@@ -1,62 +1,73 @@
-# Add quota-watch to the plugin catalog
+# Add quota-deck to the plugin catalog
 
-Adds one file, `plugin-catalog/quota-watch.yaml`, pinned to the `v2.0.1` release commit of
-https://github.com/OrioQuezac/hermes-quota-watch.
+Adds one file, `plugin-catalog/quota-deck.yaml`, pinned to the `v1.0.0` release commit of
+https://github.com/trpamuk/hermes-quota-deck.
 
 ## What the plugin does
 
-Shows **live subscription-quota windows** for every AI provider Hermes can route to (Codex,
-Claude, Claude Code subscription, Copilot, OpenCode Go/Zen, Z.AI, Kimi, MiniMax, Nous,
-OpenRouter, DeepSeek) as a desktop page (sidebar → *Quota Watch*) and a status-bar chip.
-Quota is coloured by what is left; a pin on each card chooses the chip's provider; the profile
-picker lists only profiles where the plugin is enabled. Providers with no quota API get an
-explicit reason, never a fabricated bar. Quota windows only: no token or cost tracking.
+Shows **live subscription-quota windows** for every AI provider Hermes can route to — including
+Codex, Claude, Claude Code subscription, Copilot, OpenCode Go/Zen, Z.AI, Kimi, MiniMax, Nous,
+OpenRouter, DeepSeek, **Mistral Vibe (CLI)**, **Mistral API**, and **Antigravity ACP** — as a
+desktop page (sidebar → *Quota Deck*) with an **All profiles** multi-pane view and a status-bar
+chip. Providers with no quota API get an explicit reason, never a fabricated bar. Quota windows
+only: no token counting or cost estimates.
 
 ## Disclosure
 
-- Derived from ai-usage-tracker.
+- Derived from [quota-watch](https://github.com/OrioQuezac/hermes-quota-watch) and
+  [ai-usage-tracker](https://github.com/lvabarajithan/hermes-ai-usage-tracker) (MIT; all original
+  copyright notices preserved in `LICENSE`).
 - Network: read-only calls to each configured provider's quota endpoint (listed in the README),
-  with the credentials already configured in Hermes. The Claude Code subscription goes through
-  its provider plugin's usage hook.
+  using credentials already configured in Hermes.
+- Subprocess (`antigravity-acp` fallback only): tries Hermes Core's `fetch_account_usage` hook
+  first; when the profile's `launch_config.json` pins the unified `agy` binary directly, executes
+  `[cli, "usage", "--json"]` with `shell=False`, a minimal allowlisted environment,
+  `AGY_CLI_DISABLE_AUTO_UPDATE=true`, a 10 s timeout, and `HOME`/`GEMINI_HOME` pinned strictly to
+  the profile's own `plugin-data/antigravity-acp/isolated-home` (zero subprocesses when disabled or
+  unconfigured; never falls back to ambient `HOME`).
 - Credentials: resolved in-process through Hermes (`get_secret` / Hermes resolvers), never read
-  from files, never sent to the page (the wire carries `configured: true/false` and a source label).
-- Reads outside its own data: each profile's `config.yaml` (enabled plugins, timezone) and,
-  read-only, its `state.db` (recently used providers).
-- Stores: an in-memory 60 s cache and three UI preferences. No shell commands, background
-  processes, telemetry or self-update.
+  from `.env` files directly and never sent to the page. Wire errors carry class name / HTTP status
+  only — never exception text or stderr.
+- Reads outside its own data: each profile's `config.yaml` (enabled plugins, timezone),
+  `plugins/antigravity-acp-provider/launch_config.json` (when enabled), and read-only `state.db`
+  (recently active providers).
+- Stores: an in-memory 60 s cache with per-profile singleflight coalescing and three plugin-scoped
+  UI preferences (`hidden-providers-v1`, `selected-profile-v1`, `chip-provider-v1`).
+- Coexistence: uses its own plugin id (`quota-deck`), route (`/quota-deck`), and `queryKey[0]`
+  (`'quota-deck'`) so it can be installed alongside `quota-watch` without QueryClient cache
+  collisions.
+- No telemetry, background daemons, or self-updates.
 
 ## Why a separate listing (rule 16)
 
-ai-usage-tracker is listed, but its author has not answered a PR or an issue since September
-(well over 30 days). Quota Watch adds capability the original lacks:
+`quota-watch` (`OrioQuezac/hermes-quota-watch`) has had no maintainer response to PRs (including
+PR #6) or commits since 2026-12-18 (30+ days at submission time). **Quota Deck** builds on that
+base with substantial new capabilities and tests:
 
-- the Claude Code subscription provider (`claude-subscription-directsdk-experimental`);
-- working probes on multiplexing gateways (profile secret scope bound per request);
-- credentials through `get_secret` instead of `os.environ` (rule 11);
-- no exception text on the wire, a cache race fix, profile timezones, a stale chip;
-- a redesigned page: colours by remaining quota, pin to choose the chip's provider, profile
-  picker limited to profiles where the plugin is enabled.
-
-Full list: `CHANGELOG.md` (2.0.0, 2.0.1).
+- **All profiles** multi-pane view on one page (never summing/averaging across profiles, per-pane
+  fault isolation, status-bar chip stays bound to the last single profile);
+- **Mistral Vibe (CLI) + Mistral API** separated monthly budget probes (`vibe_budget` vs
+  `api_budget`, never cross-falling back to payload-level `merged`, clamping bars at 100% while
+  still reporting real overage percentages);
+- **Antigravity ACP** live 5h + weekly windows for Gemini and Claude & GPT model pools (Core hook
+  first, profile-isolated `agy usage --json` fallback with auto-update disabled);
+- **Per-profile singleflight** coalescing in the backend so concurrent refreshes never spawn
+  duplicate CLI/HTTP probes;
+- **Side-by-side cache isolation** (`queryKey: [ID, ...]`) verified by unit tests;
+- Automated CI covering 28 Node rendering/isolation tests + 17 Python backend unit tests.
 
 ## Checklist
 
-- [x] Owner-submitted (`OrioQuezac` owns the repository)
-- [x] Public repository, released (tag `v2.0.1`), full 40-hex SHA pinned
+- [x] Owner-submitted (`trpamuk` owns the repository)
+- [ ] Public repository, released (tag `v1.0.0`), full 40-hex SHA pinned
 - [x] Capabilities: none (no tools, hooks or middleware), `requires_env: []`
 - [x] `hermes plugins validate` passes
-- [x] `python3 scripts/validate_plugin_catalog.py plugin-catalog/quota-watch.yaml` passes
-- [x] Screenshots below
-
-## Screenshots
-
-<!-- page and status-bar chip -->
+- [ ] `python3 scripts/validate_plugin_catalog.py plugin-catalog/quota-deck.yaml` passes
+- [ ] Cover image & screenshots added
 
 ## Verify locally
 
 ```bash
-hermes plugins install https://github.com/OrioQuezac/hermes-quota-watch --enable
-hermes plugins validate ~/.hermes/plugins/quota-watch
+hermes plugins install https://github.com/trpamuk/hermes-quota-deck --enable
+hermes plugins validate ~/.hermes/plugins/quota-deck
 ```
-
-One install covers both halves (agent half + `desktop/plugin.js`).

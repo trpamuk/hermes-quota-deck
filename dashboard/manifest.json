@@ -1,8 +1,8 @@
 {
-  "name": "quota-watch",
-  "label": "Quota Watch",
-  "description": "Live subscription-quota windows for every AI provider Hermes can route to, per profile",
+  "name": "quota-deck",
+  "label": "Quota Deck",
+  "description": "Live multi-profile subscription-quota deck for every AI provider Hermes routes to (including Mistral Vibe/API & Antigravity ACP)",
   "icon": "Graph",
-  "version": "2.0.1",
+  "version": "1.0.0",
   "api": "plugin_api.py"
 }

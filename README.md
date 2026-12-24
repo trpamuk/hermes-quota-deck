@@ -1,48 +1,49 @@
-# Quota Watch
+# Quota Deck
 
-*Quota Watch shows how much is left on every AI subscription Hermes can route to.*
+*Live multi-profile subscription-quota deck for every AI provider Hermes can route to.*
 
-Quota Watch is a Hermes plugin that shows the live **subscription quota** of every AI provider
-Hermes can route to: a page (sidebar → *Quota Watch*), a status-bar chip and a profile picker
-with an **All profiles** option.
+Quota Deck is a Hermes plugin that shows the live **subscription quota** of every AI provider
+Hermes can route to: a desktop page (sidebar → *Quota Deck*), an **All profiles** multi-pane view,
+a status-bar chip, and a per-profile picker.
 
-- **Page.** One header line (`<profile> · N tracked · updated HH:MM`, in the profile's
-  timezone) with the Hidden toggle, profile picker and Refresh. Each provider with at least one
-  numeric window is a card in a responsive grid: a large percentage for its first window, then
-  one row per window (remaining %, a bar, `Resets in 4h 1m` with the absolute time on hover) and
-  a collapsed *Details* list. Providers with no numeric window (unavailable, no quota API, or
-  nothing reported) are listed compactly under **No live quota** with the reason.
+- **Page.** One header line (`<profile> · N tracked · updated HH:MM`, in the profile's timezone)
+  with the Hidden toggle, profile picker (including **All profiles**), and Refresh. Each provider
+  with at least one numeric window is a card in a responsive grid: a hero percentage for its first
+  window, one row per window (remaining %, bar, `Resets in 4h 1m` with exact time on hover), and a
+  collapsed *Details* list. Providers without a numeric window appear compactly under **No live
+  quota** with an explicit reason — never a fabricated bar.
 - **Colours** follow the remaining percentage as displayed: **0% red, 1–30% orange, above 30%
-  green**, on percentages, bars and the chip dot.
-- **Status-bar chip.** AUTO (default) shows the worst remaining window across visible
-  providers; **pin** a provider on its card (pin icon, visible on card hover/focus) to show that
-  provider's first window instead (the session window for Claude/Codex). Click the pinned card's
-  icon again to return to Auto. The chip's dot uses the colours above; a retained value after a
-  failed refresh gets a neutral dot and *(stale)*.
+  green**, on percentages, bars, and the status-bar chip dot.
+- **Status-bar chip.** AUTO (default) tracks the worst remaining window across visible providers;
+  **pin** any card to lock the chip onto that provider's first window (e.g. session / 5h window).
+  A retained percentage after a failed refresh shows a neutral dot and *(stale)*.
 
-Scope is deliberately narrow: **quota windows only** — provider, plan, window name,
-% remaining, reset countdown. No token counting, no cost estimates, no period filters.
+Scope is deliberately narrow: **quota windows only** — provider, plan, window name, % remaining,
+reset countdown. No token counting, no cost estimates, no period filters.
 
-## Origin
+## Origin & Attribution
 
-Quota Watch is a fork of [lvabarajithan/hermes-ai-usage-tracker](https://github.com/lvabarajithan/hermes-ai-usage-tracker)
-(MIT; the original copyright notice is kept in `LICENSE`). Upstream is no longer maintained,
-so the fork now lives on under its own name. Compared with upstream, Quota Watch adds or changes:
+Quota Deck builds on [OrioQuezac/hermes-quota-watch](https://github.com/OrioQuezac/hermes-quota-watch)
+and the original [lvabarajithan/hermes-ai-usage-tracker](https://github.com/lvabarajithan/hermes-ai-usage-tracker)
+(MIT; all original copyright notices are preserved in `LICENSE`). Compared with `quota-watch`
+`v2.0.1`, Quota Deck adds:
 
-- **Claude Code subscription provider** (`claude-subscription-directsdk-experimental`),
-  read through the provider plugin's `/usage` hook.
-- **Probes bind the profile's secret scope**, so they work on multiplexing gateways
-  (fixes upstream issue #2); the Nous probe keeps that scope in its timeout worker too.
-- **Chip pinned to a provider** shows that provider's first (session) window.
-- **Stale chip** after a failed refresh (upstream PR #7 by Rybi87).
-- **Times in the profile's timezone** instead of a hardcoded IST (upstream PR #5 by DamagedDingo).
+- **All profiles** view — inspect every enabled profile side by side on one page without summing
+  or averaging across profiles, with per-pane fault isolation.
+- **Mistral Vibe (CLI) & Mistral API** — separate monthly budget cards (`vibe_budget` vs
+  `api_budget`), never borrowing from payload-level `merged`, and reporting real overage figures
+  past 100% while clamping the progress bar.
+- **Antigravity ACP (`antigravity-acp`)** — live 5h + weekly windows for Gemini and Claude & GPT
+  model pools via Hermes' provider usage hook, with a profile-isolated `agy usage --json` fallback
+  (`AGY_CLI_DISABLE_AUTO_UPDATE=true`).
+- **Per-profile singleflight** — concurrent `/usage` refreshes for the same profile share a single
+  backend probe instead of spawning duplicate HTTP/CLI calls.
+- **Side-by-side cache isolation** — `queryKey` scoped to `quota-deck`, so Quota Deck can coexist
+  with other quota plugins on the shared desktop `QueryClient`.
 
-Timestamps use the profile's **Hermes timezone**: `HERMES_TIMEZONE` when set (ignored on a
-multiplexing gateway, where only the profile's own setting counts), else `timezone` in that
-profile's `config.yaml`, else the machine's own zone. They carry the
-abbreviation `Intl` reports for that zone (`AEDT`, `GMT+11`, …), never a fixed one.
+## Supported Providers
 
-| Provider | Live quota endpoint |
+| Provider | Live quota source |
 | --- | --- |
 | `openai-codex` | `chatgpt.com/backend-api/wham/usage` (session + weekly windows) |
 | `anthropic` | `api.anthropic.com/api/oauth/usage` (OAuth accounts only) |
@@ -55,138 +56,98 @@ abbreviation `Intl` reports for that zone (`AEDT`, `GMT+11`, …), never a fixed
 | `kimi-coding` | `api.kimi.com/coding/v1/usages` |
 | `minimax` | `api.minimax.io/v1/api/openplatform/coding_plan/remains` |
 | `deepseek` | `api.deepseek.com/user/balance` |
-| `claude-subscription-directsdk-experimental` | provider plugin's `/usage` hook (Claude Code `get_usage`: session, weekly, per-model) |
-| `vibe-cli` | `api.mistral.ai/v1/billing/budget` → `vibe_budget` + `/billing/subscription` (monthly Vibe Code allowance) |
+| `claude-subscription-directsdk-experimental` | provider plugin `/usage` hook (Claude Code `get_usage`: session, weekly, per-model) |
+| `vibe-cli` | `api.mistral.ai/v1/billing/budget` → `vibe_budget` + `/billing/subscription` (monthly Vibe Code budget) |
 | `mistral` | `api.mistral.ai/v1/billing/budget` → `api_budget` + `/billing/subscription` (monthly API budget) |
 | `antigravity-acp` | provider plugin `/usage` hook, with profile-scoped `agy usage --json` fallback (Gemini & Claude/GPT 5h + weekly windows) |
 
-Mistral is **one plan with two separate usage budgets**, so it gets two cards and they are never
-summed or averaged: `vibe-cli` reads only the `vibe_budget` row (the Vibe Code budget, key from
-`MISTRAL_VIBE_API_KEY`) and `mistral` reads only the `api_budget` row (the API budget, key from the
-`mistral` credential pool). The same `/billing/budget` payload carries both rows; a missing row
-leaves only its own card empty and never borrows the other budget's number. See
-[Mistral's billing docs](https://docs.mistral.ai/admin/billing-usage/subscriptions).
+Mistral is **one plan with two separate usage budgets**, so each gets its own card and they are
+never combined: `vibe-cli` reads only `vibe_budget` (`MISTRAL_VIBE_API_KEY`) and `mistral` reads
+only `api_budget` (`mistral` credential pool). If a budget exceeds 100%, the bar clamps at 100%
+while the window detail and details list still report the true overage percentage.
 
-Providers with no quota API are listed with an explicit reason instead of a fabricated
-bar. Absence-path providers (Grok/SuperGrok, Gemini Code Assist OAuth, Cursor, Kiro) need
-browser cookies and are deliberately not attempted.
+Providers with no public quota API are listed with an explicit reason instead of a fabricated bar.
 
 ## Install
 
 ```bash
-hermes plugins install <git-url-of-this-repo> --enable
+hermes plugins install https://github.com/trpamuk/hermes-quota-deck --enable
 ```
 
-The package has two halves, and each is enabled in its own place:
+The package has two halves, each enabled in its own place:
 
-- **Python half (backend routes)** — enabled through `plugins.enabled`; `--enable` above does
-  it. Backend routes mount at gateway/web-server start, so **restart the gateway** after
-  every install or update.
-- **Desktop half (page, nav entry, chip)** — switch it on in the **Desktop** column of
-  **Capabilities → Plugins** (in the redesigned app: **Hermes Market → Plugins**). Older
-  *Settings → Plugins* links redirect there. Toggles apply live.
+- **Python half (backend routes)** — enabled through `plugins.enabled` (`--enable` above does it).
+  Restart the gateway (or activate the plugin via the dashboard API) so backend routes mount at
+  `/api/plugins/quota-deck/`.
+- **Desktop half (page, nav entry, chip)** — enable **Quota Deck** in **Hermes Market → Plugins**
+  (or **Capabilities → Plugins**). Works in both the native **Desktop app** and **Webapp**
+  (`hermes webapp`).
 
-Quota Watch works in the native **Desktop app** and the **Webapp** (`hermes webapp`). It does
-**not** work in the deprecated `hermes dashboard` surface, which does not load desktop plugins.
-
-Backends are profile-scoped: a plugin enabled only in the default profile 404s on every
-other. For each additional profile, link it and enable it:
+To enable Quota Deck for additional local profiles:
 
 ```bash
 for p in <profile-a> <profile-b>; do
-  ln -s ~/.hermes/plugins/quota-watch ~/.hermes/profiles/$p/plugins/quota-watch
-  hermes --profile $p plugins enable quota-watch
+  ln -s ~/.hermes/plugins/quota-deck ~/.hermes/profiles/$p/plugins/quota-deck
+  hermes --profile $p plugins enable quota-deck
 done
 ```
 
-Relaunch the app (or restart the gateway) after enabling. A profile that has not enabled the
-plugin is not listed in the picker, and the backend also refuses it (403) if a request reaches it.
+A profile that has not enabled `quota-deck` is hidden from the picker and refused (`403`) by the
+backend.
 
 ## Profiles
 
-The header picker lists **every profile on this machine where the plugin is enabled**
-(`plugins.enabled` contains `quota-watch`; the picker is hidden when only one qualifies) and
-probes the selected one.
+- **Single profile:** probes the selected profile with its own `HERMES_HOME` and secret scope
+  bound (`bind_profile_scope`), using that profile's configured timezone.
+- **All profiles:** stacks every enabled profile on one page, each in its own section. Percentages
+  are never summed or averaged across profiles. A failure in one profile only affects its own pane,
+  and the status-bar chip stays bound to the last single profile selected.
+- **Local machine only:** profiles on remote gateways cannot be read across the local plugin REST
+  boundary.
 
-Choosing **All profiles** stacks the profiles the plugin is enabled for on one page, each in its
-own section with its own name and its own quota rows. It **does not combine, sum or average the
-percentages**: two sections do not mean two independent quotas — if two profiles resolve to the
-same provider account they show that one account's quota twice. A profile whose probes fail shows
-the error in its own section only; the others keep rendering. The single-profile view and the
-status-bar chip are unchanged, and the chip still follows the last single profile selected.
-``GET /usage?profile=<name>`` runs the quota probes with that profile's `HERMES_HOME`
-bound through `hermes_constants`' context-local override, and the profile's whole scope
-(home + secrets) bound with `bind_profile_scope`, so credentials, `auth.json` and `.env`
-resolve for that profile — not the server's own. The chip follows the same
-selection, and the choice is persisted plugin-scoped.
+## Privacy & Security Disclosure
 
-Honest limits:
+- **Read-only:** nothing is written except an in-memory 60 s per-profile cache and three
+  plugin-scoped UI preferences (`hidden-providers-v1`, `selected-profile-v1`, `chip-provider-v1`).
+- **In-process credentials:** secrets are resolved through Hermes' scoped APIs (`get_secret` /
+  Hermes resolvers) and never serialized to the UI. Wire errors expose only class name / HTTP
+  status — never exception text or subprocess stderr.
+- **Antigravity ACP subprocess fallback:** tries Hermes Core's `fetch_account_usage` hook first.
+  When the profile's `antigravity-acp-provider/launch_config.json` pins the unified `agy` binary
+  directly, Quota Deck executes `[cli, "usage", "--json"]` with `shell=False`, a minimal
+  allowlisted environment, `AGY_CLI_DISABLE_AUTO_UPDATE=true`, a 10 s timeout, and `HOME` /
+  `GEMINI_HOME` bound strictly to `<profile>/plugin-data/antigravity-acp/isolated-home`. It spawns
+  zero subprocesses if the plugin is disabled or unconfigured, refuses legacy non-`agy` pins, and
+  never falls back to ambient `HOME`.
+- **No telemetry, background daemons, or self-updates.**
 
-- **Local machine only.** A profile that lives on a *remote* gateway (another machine
-  reached over Tailscale/SSH) cannot be read from this backend — the plugin's REST door
-  is profile-scoped to the serving machine, and the SDK exposes no cross-gateway route
-  to a plugin's own backend.
-- Credential lookup is profile-scoped through Hermes' secret scope: a missing key falls
-  back to the process environment only for the server's own profile; any other selected
-  profile resolves to nothing, even without `gateway.multiplex_profiles`.
-- Probes bind the selected profile's secret scope, so they also work when the Webapp is
-  served by a multiplexing gateway (`gateway.multiplex_profiles: true`).
-
-## Hiding providers
-
-Each card and each *No live quota* row has a **✕** control. Hidden providers leave the page and are excluded from the
-status-bar chip. The header's **`Hidden N`** toggle reveals them dimmed, with **Unhide all**
-to reset. The list persists through `ctx.storage`
-(`hermes.plugin.quota-watch.hidden-providers-v1`).
-
-## Layout (one package, both SDKs)
+## Layout
 
 ```
-quota-watch/
+quota-deck/
 ├── plugin.yaml              # agent half (no tools/hooks — declares nothing by design)
-├── __init__.py              # register(ctx) no-op; exists so plugins.enabled can gate it
+├── __init__.py              # register(ctx) no-op; lets plugins.enabled gate the package
 ├── dashboard/
-│   ├── manifest.json        # { "name": "quota-watch", "api": "plugin_api.py" }
-│   └── plugin_api.py        # FastAPI router → /api/plugins/quota-watch/{usage,profiles,health}
-└── desktop/
-    └── plugin.js            # desktop half; Electron copies it to desktop-plugins/<id>/
+│   ├── manifest.json        # { "name": "quota-deck", "api": "plugin_api.py" }
+│   └── plugin_api.py        # FastAPI router → /api/plugins/quota-deck/{usage,profiles,health}
+├── desktop/
+│   ├── plugin.js            # uncompiled ESM desktop half (page, nav, chip)
+│   └── plugin.test.mjs      # Node rendering + QueryClient cache-isolation tests
+├── tests/                   # Python backend unit tests (fake payloads only)
+└── catalog/                 # Hermes Market catalog submission templates
 ```
 
-Endpoints: `GET /usage?profile=<name>&refresh=0|1`, `GET /profiles`, `GET /health`.
-`/usage` also returns `timezone` — the profile's IANA zone name, or `""` for the
-machine's own. Responses are cached in-process for 60s per profile; `refresh=1` bypasses.
+## Tests & Verification
 
-## Privacy
-
-- Read-only. Nothing is written except the plugin's own cache and the three UI prefs
-  (`hidden-providers-v1`, `selected-profile-v1`, `chip-provider-v1`).
-- Credentials are resolved in-process and **never serialized**; the wire carries
-  `configured: true/false` and a source label only.
-- The only outbound calls are the provider quota endpoints above.
-- Outside its own data it reads each profile's `config.yaml` (enabled plugins, timezone) and,
-  read-only, its `state.db` (to flag recently used providers).
-
-## Failed refreshes
-
-If a status-chip refresh fails, a retained percentage is marked **(stale)** and
-its dot becomes neutral; the tooltip says the refresh failed. With no
-retained number the chip reads **Quota Watch unavailable**. A later successful
-response clears this. It reports a failed plugin-backend read, not the freshness
-of each upstream provider.
-
-## Desktop rendering tests
-
-With Node.js 20 or later, from the repository root (no npm install):
+No `npm install` or live provider credentials required:
 
 ```bash
+node --check desktop/plugin.js
 node --experimental-vm-modules --test desktop/plugin.test.mjs
+python3 -m py_compile dashboard/plugin_api.py __init__.py
+python3 -m unittest discover -s tests -v
+python3 -m json.tool dashboard/manifest.json > /dev/null
+hermes plugins validate .
 ```
 
-The tests run the registered chip against SDK/React stubs; they contact no provider.
-
-CI runs these tests, plus syntax checks of `desktop/plugin.js`, the Python files and
-`manifest.json`, on every push and pull request (`.github/workflows/ci.yml`).
-
-## More
-
-See [CHANGELOG.md](CHANGELOG.md) for release notes and [CONTRIBUTING.md](CONTRIBUTING.md) to contribute.
+See [CHANGELOG.md](CHANGELOG.md) and [CONTRIBUTING.md](CONTRIBUTING.md).

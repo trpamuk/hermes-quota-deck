@@ -1,12 +1,12 @@
 /**
- * Quota Watch — live subscription quota for every AI provider Hermes can
- * route to, per profile, in the Hermes desktop.
+ * Quota Deck — live subscription quota for every AI provider Hermes can
+ * route to, per profile (and across all enabled profiles), in the Hermes desktop.
  *
  * Scope (deliberately narrow): subscription quota windows only — provider,
  * plan, window, % remaining, reset countdown. No token counting, no cost
  * estimates, no time-window filters.
  *
- * Backend: ~/.hermes/plugins/quota-watch/dashboard/plugin_api.py
+ * Backend: ~/.hermes/plugins/quota-deck/dashboard/plugin_api.py
  * Read-only. No secrets ever reach the UI.
  */
 import {
@@ -34,8 +34,8 @@ import {
 import { jsx, jsxs } from 'react/jsx-runtime'
 import { useEffect, useState } from 'react'
 
-const ID = 'quota-watch'
-const ROUTE = '/quota-watch'
+const ID = 'quota-deck'
+const ROUTE = '/quota-deck'
 const REFRESH_PAGE_MS = 120_000
 const REFRESH_CHIP_MS = 300_000
 
@@ -296,7 +296,7 @@ function usagePath(profile, refresh) {
 /** The profile list comes from the server's own backend (no `?profile=`), so it survives a failing selected profile. */
 function useProfiles() {
   return useQuery({
-    queryKey: ['quota-watch', 'profiles'],
+    queryKey: [ID, 'profiles'],
     queryFn: () => rest('/profiles'),
     refetchOnMount: 'always',
     staleTime: 30_000,
@@ -378,7 +378,7 @@ function fetchUsage(profile) {
 function useUsage(profile, intervalMs) {
   const key = usageKey(profile)
   return useQuery({
-    queryKey: ['quota-watch', 'usage', key],
+    queryKey: [ID, 'usage', key],
     queryFn: () => fetchUsage(profile),
     refetchInterval: intervalMs,
     refetchOnMount: 'always',
@@ -635,7 +635,7 @@ function PageHeader({ profiles, profile, setProfile, isFetching, onRefresh, stat
     // Windows/Linux: Hermes draws the window buttons over the top-right corner of the page.
     style: { marginTop: 'calc(var(--window-native-top, 0px) + 0.25rem)' },
     children: [
-      jsx('span', { className: 'text-[0.9375rem] font-semibold', children: 'Quota Watch' }),
+      jsx('span', { className: 'text-[0.9375rem] font-semibold', children: 'Quota Deck' }),
       jsx('span', { className: 'text-xs text-(--ui-text-tertiary)', children: status || '' }),
       jsx('span', { className: 'flex-1' }),
       hiddenCount > 0
@@ -766,7 +766,7 @@ function SingleUsagePage({ selected, profiles, server, hiddenIds, showHidden, se
         jsx(ErrorState, {
           title: 'Could not load usage',
           description: selected && server && selected !== server.name
-            ? `Could not load quota data for "${selected}". If the plugin was just disabled there, re-enable it with \`hermes --profile ${selected} plugins enable quota-watch\`.`
+            ? `Could not load quota data for "${selected}". If the plugin was just disabled there, re-enable it with \`hermes --profile ${selected} plugins enable quota-deck\`.`
             : 'Could not load quota data. Check that the Hermes backend is running, then retry.',
           children: jsxs('div', {
             className: 'flex items-center gap-2',
@@ -857,7 +857,7 @@ function ProfileUsagePane({ row, selected, hiddenIds, showHidden, chipProvider, 
       title: `Could not load ${row.name}`,
       description: row.is_server
         ? 'Could not load quota data. Check that the Hermes backend is running, then retry.'
-        : `Could not load quota data for "${row.name}". If the plugin was just disabled there, re-enable it with \`hermes --profile ${row.name} plugins enable quota-watch\`.`,
+        : `Could not load quota data for "${row.name}". If the plugin was just disabled there, re-enable it with \`hermes --profile ${row.name} plugins enable quota-deck\`.`,
       children: jsx(Button, { variant: 'secondary', onClick: () => refetch(), children: 'Retry' })
     }, 'error'))
   } else if (!data) {
@@ -982,18 +982,18 @@ function UsageChip() {
     ? [shown.provider, shown.window ? `${shown.window} window` : null, resetLabel(shown.reset_at, data?.timezone)]
         .filter(Boolean)
         .join(' · ')
-    : 'Quota Watch'
+    : 'Quota Deck'
   const detail = error
     ? `${quotaDetail} · ${shown ? 'stale' : 'unavailable'} — refresh failed`
     : quotaDetail
   const label = shown
     ? `${pct(shown.remaining)} · ${shown.provider}${error ? ' (stale)' : ''}`
-    : error ? 'Quota Watch unavailable' : data ? 'Quota Watch' : 'Quota Watch…'
+    : error ? 'Quota Deck unavailable' : data ? 'Quota Deck' : 'Quota Deck…'
 
   return jsx('button', {
     type: 'button',
-    title: `${detail}${pinnedWindow ? ' (pinned on the Quota Watch page)' : ''}`,
-    'aria-label': `Quota Watch: ${detail}`,
+    title: `${detail}${pinnedWindow ? ' (pinned on the Quota Deck page)' : ''}`,
+    'aria-label': `Quota Deck: ${detail}`,
     className: 'px-1.5 text-[0.6875rem] text-(--ui-text-tertiary) hover:text-(--ui-text-secondary)',
     onClick: () => {
       haptic('tap')
@@ -1015,7 +1015,7 @@ function UsageChip() {
 
 export default {
   id: ID,
-  name: 'Quota Watch',
+  name: 'Quota Deck',
   register(ctx) {
     rest = ctx.rest
     storage = ctx.storage
@@ -1054,7 +1054,7 @@ export default {
     ctx.register({
       id: 'nav',
       area: SIDEBAR_NAV_AREA,
-      data: { path: ROUTE, label: 'Quota Watch', codicon: 'graph' }
+      data: { path: ROUTE, label: 'Quota Deck', codicon: 'graph' }
     })
 
     ctx.register({

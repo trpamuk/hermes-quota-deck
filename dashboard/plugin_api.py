@@ -1,4 +1,4 @@
-"""Quota Watch backend — mounted at ``/api/plugins/quota-watch/``.
+"""Quota Deck backend — mounted at ``/api/plugins/quota-deck/``.
 
 Read-only live subscription-quota aggregation, per Hermes profile:
 
@@ -148,7 +148,7 @@ def _server_home() -> Path:
     return Path(get_process_hermes_home())
 
 
-_PLUGIN_ID = "quota-watch"
+_PLUGIN_ID = "quota-deck"
 
 
 def _plugin_enabled_in(path: Path, plugin_id: str = _PLUGIN_ID) -> bool:
@@ -216,7 +216,7 @@ def _resolve_profile(name: Optional[str]) -> tuple[Optional[Path], Optional[str]
         if row["name"] == wanted:
             if not row["plugin_enabled"]:
                 # Never bind another profile's credentials without its own opt-in.
-                return None, None, f"Quota Watch is not enabled for profile {wanted!r}.", 403
+                return None, None, f"Quota Deck is not enabled for profile {wanted!r}.", 403
             return Path(row["path"]), row["name"], None, 200
     known = ", ".join(row["name"] for row in rows)
     return None, None, f"Unknown profile {wanted!r} on this machine (known: {known})", 404
@@ -909,7 +909,7 @@ def _run_agy_usage(
     cli: str, isolated_home: Path, timeout: float = _AGY_PROBE_TIMEOUT,
 ) -> subprocess.CompletedProcess:
     """Run ``<agy> usage --json`` in an isolated scratch directory."""
-    cwd = tempfile.mkdtemp(prefix="quota-watch-agy-")
+    cwd = tempfile.mkdtemp(prefix="quota-deck-agy-")
     try:
         return subprocess.run(  # noqa: S603 - fixed argv, no shell
             [cli, "usage", "--json"],
@@ -930,7 +930,7 @@ def _format_agy_group_label(name: str) -> str:
 
 
 def _parse_agy_usage_payload(raw_stdout: str) -> tuple[list[dict[str, Any]], list[str]]:
-    """Parse ``agy usage --json`` into Quota Watch windows (5h before Weekly) and model details."""
+    """Parse ``agy usage --json`` into Quota Deck windows (5h before Weekly) and model details."""
     try:
         payload = json.loads(raw_stdout)
     except Exception as exc:  # noqa: BLE001
@@ -1250,4 +1250,4 @@ def get_usage(
 
 @router.get("/health")
 def health() -> dict[str, Any]:
-    return {"ok": True, "plugin": "quota-watch", "cached_profiles": sorted(_cache)}
+    return {"ok": True, "plugin": _PLUGIN_ID, "cached_profiles": sorted(_cache)}

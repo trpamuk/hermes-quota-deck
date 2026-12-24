@@ -169,13 +169,13 @@ test('successful chip retains numeric allowance, including a reached limit', asy
 
 test('initial loading keeps its existing label', async () => {
   const harness = await chipHarness({ data: undefined, error: null })
-  assert.equal(labelOf(harness.render()), 'Quota Watch…')
+  assert.equal(labelOf(harness.render()), 'Quota Deck…')
 })
 
 test('failed initial read reports unavailable rather than loading indefinitely', async () => {
   const harness = await chipHarness({ data: undefined, error: new Error('offline') })
   const tree = harness.render()
-  assert.equal(labelOf(tree), 'Quota Watch unavailable')
+  assert.equal(labelOf(tree), 'Quota Deck unavailable')
   assert.match(tree.props.title, /refresh failed/i)
   assert.match(tree.props['aria-label'], /unavailable/i)
 })
@@ -192,7 +192,7 @@ test('failed refresh labels retained percentages stale in text, tooltip and acce
 test('failed refresh with retained empty data has no fabricated percentage', async () => {
   const harness = await chipHarness({ data: payload(), error: new Error('offline') })
   const tree = harness.render()
-  assert.equal(labelOf(tree), 'Quota Watch unavailable')
+  assert.equal(labelOf(tree), 'Quota Deck unavailable')
   assert.doesNotMatch(labelOf(tree), /\d+%/)
   assert.match(tree.props.title, /refresh failed/i)
 })
@@ -220,7 +220,7 @@ test('stale display preserves pin, hidden providers and navigation', async () =>
   assert.equal(labelOf(tree), '80% · Codex (stale)')
   assert.match(tree.props.title, /pinned/i)
   tree.props.onClick()
-  assert.deepEqual(harness.navigations, ['/quota-watch'])
+  assert.deepEqual(harness.navigations, ['/quota-deck'])
 })
 
 test('a pinned provider shows its first window, not its worst', async () => {
@@ -252,7 +252,7 @@ test('placeholder data survives a refetch of the same profile but not a profile 
   const previous = payload(provider('anthropic', 25))
   const sameProfile = { queryKey: options.queryKey }
   assert.equal(options.placeholderData(previous, sameProfile), previous)
-  const otherProfile = { queryKey: ['quota-watch', 'usage', 'work'] }
+  const otherProfile = { queryKey: ['quota-deck', 'usage', 'work'] }
   assert.equal(options.placeholderData(previous, otherProfile), undefined)
   assert.equal(options.placeholderData(undefined, undefined), undefined)
 })
@@ -399,7 +399,7 @@ test('error state for a non-server profile offers Back to the server profile', a
   const harness = await chipHarness({ data: undefined, error: new Error('404') }, saved, { data: { profiles: profileRows() } })
   const tree = harness.renderPage()
   const description = findAll(tree, n => n.type === 'ErrorState')[0].props.description
-  assert.match(description, /hermes --profile work plugins enable quota-watch/)
+  assert.match(description, /hermes --profile work plugins enable quota-deck/)
   assert.doesNotMatch(description, /404/)
   assert.equal(pickerOf(tree).length, 1, 'picker stays populated in the error state')
   const back = findAll(tree, n => n.type === 'Button' && n.props.children === 'Back to default')
@@ -522,7 +522,7 @@ test('page: one failing profile pane leaves the other All pane usable and leaks 
   const errorState = findAll(failed, n => n.type === 'ErrorState')
   assert.equal(errorState.length, 1)
   assert.equal(errorState[0].props.title, 'Could not load work')
-  assert.match(errorState[0].props.description, /hermes --profile work plugins enable quota-watch/)
+  assert.match(errorState[0].props.description, /hermes --profile work plugins enable quota-deck/)
   assert.equal(findAll(failed, n => n.type === 'Button' && n.props.children === 'Retry').length, 1)
 })
 
@@ -600,4 +600,104 @@ test('chip follows the last single profile while the All profiles view is active
   assert.equal(labelOf(harness.renderChip()), '80% · Codex')
   assert.deepEqual(harness.queryLog.slice(before), ['default'])
   assert.deepEqual(harness.storageSets.at(-1), ['selected-profile-v1', 'default'])
+})
+
+test('shared QueryClient cache stays isolated from quota-watch on the same profile key', async () => {
+  // Desktop plugins share ONE QueryClient mounted at app root, so queryKey[0]
+  // MUST be scoped to this plugin's own ID ('quota-deck'). Refreshing Quota Deck
+  // must update only its own entry and leave an existing quota-watch entry intact.
+  const sharedCache = new Map([
+    [JSON.stringify(['quota-watch', 'usage', 'server']), { data: paneData('default', 20, 'openai-codex') }],
+    [JSON.stringify(['quota-deck', 'usage', 'server']), { data: paneData('default', 80, 'openai-codex') }]
+  ])
+  const seenKeys = []
+  const contributions = []
+  const context = vm.createContext({ Date, Math, Number, String, encodeURIComponent })
+  const source = readFileSync(new URL('./plugin.js', import.meta.url), 'utf8')
+  const module = new vm.SourceTextModule(source, { context })
+  const atom = initial => {
+    let value = initial
+    return { get: () => value, set: next => { value = next } }
+  }
+  const sdk = {
+    atom,
+    cn: (...values) => values.filter(Boolean).join(' '),
+    haptic() {},
+    host: { state: { profile: atom('') }, navigate() {} },
+    useQuery: options => {
+      seenKeys.push(options.queryKey)
+      if (options.queryKey?.[1] === 'profiles') {
+        return { data: { profiles: [{ name: 'default', is_default: true, is_server: true, plugin_enabled: true }] } }
+      }
+      const cacheKey = JSON.stringify(options.queryKey)
+      const entry = sharedCache.get(cacheKey) || { data: undefined }
+      return {
+        data: entry.data,
+        error: null,
+        isFetching: false,
+        refetch: async () => {
+          const fresh = await options.queryFn()
+          sharedCache.set(cacheKey, { data: fresh })
+          return fresh
+        }
+      }
+    },
+    useValue: value => value.get(),
+    ROUTES_AREA: 'routes',
+    SIDEBAR_NAV_AREA: 'sidebar.nav',
+    STATUSBAR_AREAS: { right: 'statusBar.right' }
+  }
+  for (const name of ['Badge', 'Button', 'Codicon', 'EmptyState', 'ErrorState', 'ScrollArea', 'Select',
+    'SelectContent', 'SelectItem', 'SelectTrigger', 'SelectValue', 'Separator', 'Skeleton']) {
+    sdk[name] = name
+  }
+  const jsx = (type, props) => typeof type === 'function' ? type(props) : { type, props }
+  const imports = {
+    '@hermes/plugin-sdk': sdk,
+    'react/jsx-runtime': { jsx, jsxs: jsx },
+    react: { useState: initial => [initial, () => {}], useEffect: fn => { fn() } }
+  }
+  await module.link(specifier => {
+    assert.ok(Object.hasOwn(imports, specifier), `Unexpected import: ${specifier}`)
+    const values = imports[specifier]
+    return new vm.SyntheticModule(Object.keys(values), function () {
+      for (const [key, value] of Object.entries(values)) this.setExport(key, value)
+    }, { context })
+  })
+  await module.evaluate()
+  module.namespace.default.register({
+    register: contribution => contributions.push(contribution),
+    rest: async path => {
+      assert.equal(path, '/usage?refresh=1')
+      return paneData('default', 85, 'openai-codex')
+    },
+    storage: { get: (_, fallback) => fallback, set() {} }
+  })
+
+  const page = contributions.find(c => c.area === 'routes')
+  const chip = contributions.find(c => c.area === 'statusBar.right')
+  assert.equal(labelOf(chip.render()), '80% · Codex')
+
+  const refresh = findAll(page.render(), node => node?.type === 'Button' && textOf(node).includes('Refresh'))
+  assert.equal(refresh.length, 1)
+  const flush = () => new Promise(resolve => setImmediate(resolve))
+  refresh[0].props.onClick()
+  await flush()
+
+  // Every query registered by Quota Deck must carry queryKey[0] === 'quota-deck'.
+  assert.ok(seenKeys.length >= 2)
+  for (const qk of seenKeys) {
+    assert.equal(qk[0], 'quota-deck')
+    assert.notEqual(qk[0], 'quota-watch')
+  }
+  // Original quota-watch entry stayed at 20%; Quota Deck updated to 85%.
+  assert.equal(
+    sharedCache.get(JSON.stringify(['quota-watch', 'usage', 'server'])).data.providers[0].quota.windows[0].remaining_percent,
+    20
+  )
+  assert.equal(
+    sharedCache.get(JSON.stringify(['quota-deck', 'usage', 'server'])).data.providers[0].quota.windows[0].remaining_percent,
+    85
+  )
+  assert.equal(labelOf(chip.render()), '85% · Codex')
 })

@@ -1,69 +1,65 @@
-# Quota Watch — agent notes
+# Quota Deck — agent notes
 
 ## Project purpose
 
-Quota Watch is a Hermes plugin (fork of lvabarajithan/hermes-ai-usage-tracker, MIT) that shows
-live subscription-quota windows for every AI provider Hermes can route to: a desktop page, a
-status-bar chip and a per-profile picker. Quota windows only — no token counting, no cost
-estimates. Credentials are resolved in-process and never serialized.
+Quota Deck is a Hermes plugin (derived from `OrioQuezac/hermes-quota-watch` and
+`lvabarajithan/hermes-ai-usage-tracker`, MIT) that shows live subscription-quota windows for every
+AI provider Hermes can route to: a desktop page with an **All profiles** view, a status-bar chip,
+and a per-profile picker. Quota windows only — no token counting, no cost estimates. Credentials
+are resolved in-process and never serialized.
 
 ## Layout
 
 - `plugin.yaml` + `__init__.py` — agent half; `register(ctx)` is a no-op so `plugins.enabled`
   can gate the package.
 - `dashboard/manifest.json` + `dashboard/plugin_api.py` — FastAPI backend mounted at
-  `/api/plugins/quota-watch/{usage,profiles,health}`; all provider probes live here.
+  `/api/plugins/quota-deck/{usage,profiles,health}`; all provider probes and per-profile
+  singleflight live here.
 - `desktop/plugin.js` — desktop half (page, sidebar entry, chip), plain ESM loaded uncompiled:
   `jsx()` calls, imports only from `@hermes/plugin-sdk`, `react`, `react/jsx-runtime`.
   Hermes copies it to `desktop-plugins/<id>/`.
-- `desktop/plugin.test.mjs` — node tests that run the registered chip against SDK/React stubs.
-- `catalog/` — Hermes plugin-catalog submission template and PR body (repo URL and SHA filled in at
-  submission time).
-- `.github/workflows/ci.yml` — CI, also run by Gitea Actions.
+- `desktop/plugin.test.mjs` — node rendering & cache-isolation tests against SDK/React stubs.
+- `tests/` — Python backend unit tests (`test_mistral_budgets.py`, `test_antigravity_acp.py`),
+  stubbing `fastapi`/`httpx` so they run without runtime deps or live accounts.
+- `catalog/` — Hermes plugin-catalog submission template (`quota-deck.yaml`, `PR-body.md`).
+- `.github/workflows/ci.yml` — CI checks.
 
 ## Conventions
 
-- The plugin id `quota-watch` is identical in `plugin.yaml`, `dashboard/manifest.json` and
-  `ID` in `desktop/plugin.js`; the backend route prefix derives from it.
+- The plugin id `quota-deck` is identical in `plugin.yaml`, `dashboard/manifest.json`,
+  `_PLUGIN_ID` in `dashboard/plugin_api.py`, and `ID` in `desktop/plugin.js`; backend route prefix
+  and TanStack `queryKey[0]` derive from it (required for side-by-side coexistence with other
+  quota plugins on the shared desktop `QueryClient`).
 - Bump the version in `plugin.yaml` and `dashboard/manifest.json` together.
-- Keep the original `Copyright (c) 2026 Abarajithan` line in `LICENSE`.
+- Keep all MIT copyright lines in `LICENSE` (`Abarajithan`, `OrioQuezac`, `Taha Pamuk`).
 - Never fabricate a bar: a provider without a quota API gets an explicit reason.
 - Probe errors go on the wire as `_describe_error(exc)` only (class name, HTTP status), never
-  exception text.
+  exception text or subprocess stderr.
 - Probes run through `_run_in_home`, which binds the profile's secret scope (needed on
-  multiplexing gateways); a worker thread that is not started by `_run_in_home` must copy the
-  context.
+  multiplexing gateways); worker threads outside `_run_in_home` must copy the context.
+- Subprocess probes (Antigravity ACP `agy usage --json`) MUST disable auto-update
+  (`AGY_CLI_DISABLE_AUTO_UPDATE=true`), use `shell=False` with a minimal allowlisted env, and bind
+  strictly to the profile's own isolated home (never ambient `HOME`).
 - Times use the profile's timezone, never a hardcoded one.
-- Desktop UI uses theme variables, never hardcoded colors.
-- The app compiles only the Tailwind classes present in its own sources: use a class only if
-  it already appears in `apps/desktop/src`, otherwise use an inline `style`. Under the
-  redesigned shell, `Codicon` names may be swapped for pixel icons (`pin` becomes a map
-  marker); draw an inline SVG when the exact glyph matters.
-- No new dependencies; the node tests need no npm install. Do not weaken test assertions.
-- Conventional Commits; README claims must match the code.
-- Every user-visible change adds a line under `## [Unreleased]` in `CHANGELOG.md`
-  (Keep a Changelog: Added / Changed / Fixed / Removed), in the same PR. Don't bump the
-  version: releases are the maintainer's job (see `CONTRIBUTING.md`).
+- Desktop UI uses theme variables, never hardcoded colors; only use Tailwind classes present in
+  `apps/desktop/src`, otherwise inline `style`.
+- No new dependencies; tests need no npm install. Do not weaken test assertions.
+- Conventional Commits; README claims must match the code; update `CHANGELOG.md` for user-visible
+  changes.
 
 ## Verify
 
-Static checks and tests (the same as CI):
+Static checks and tests (same as CI):
 
     node --check desktop/plugin.js
-    node --experimental-vm-modules --test desktop/plugin.test.mjs   # all tests pass
+    node --experimental-vm-modules --test desktop/plugin.test.mjs
     python3 -m py_compile dashboard/plugin_api.py __init__.py
+    python3 -m unittest discover -s tests -v
     python3 -m json.tool dashboard/manifest.json > /dev/null
-    hermes plugins validate .   # ends with "Validation passed." (private-core-imports warning known)
+    hermes plugins validate .   # ends with "Validation passed."
 
-End-to-end on a Hermes host (install from this checkout, then restart the gateway so the
-backend routes mount):
+End-to-end on a Hermes host:
 
-    hermes plugins remove quota-watch   # only if already installed
+    hermes plugins remove quota-deck   # only if already installed
     hermes plugins install file://$PWD --enable
     systemctl --user restart hermes-gateway
-
-Expected: in the Webapp (`hermes webapp`) or the native Desktop app, enable `quota-watch` in
-the Desktop plugins list; the sidebar shows **Quota Watch**, the page lists every active or
-configured provider with its windows (or an explicit unavailable reason), and the status-bar
-chip shows a percentage. The deprecated `hermes dashboard` surface does not load desktop
-plugins.
