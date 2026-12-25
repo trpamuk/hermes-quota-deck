@@ -8,10 +8,20 @@ a status-bar chip, and a per-profile picker.
 
 - **Page.** One header line (`<profile> · N tracked · updated HH:MM`, in the profile's timezone)
   with the Hidden toggle, profile picker (including **All profiles**), and Refresh. Each provider
-  with at least one numeric window is a card in a responsive grid: a hero percentage for its first
-  window, one row per window (remaining %, bar, `Resets in 4h 1m` with exact time on hover), and a
-  collapsed *Details* list. Providers without a numeric window appear compactly under **No live
-  quota** with an explicit reason — never a fabricated bar.
+  is rendered on exactly one of three surfaces:
+  1. **Cards in a responsive grid** — at least one numeric window: a hero percentage for the
+     **worst (lowest-remaining)** window, one row per window (remaining %, bar, `Resets in 4h 1m`
+     with exact time on hover), and a collapsed *Details* list.
+  2. **Attention cards** — quota-capable but the probe failed (auth, HTTP status, timeout,
+     unreadable payload). They stay inside the grid, carry the reason class only
+     (`HTTP 401`, `TimeoutError`), are never listed under *No live quota*, and still count
+     toward `N tracked`.
+  3. **Balance strip** — no windows but a real credit line (`deepseek`, `nous`, pay-as-you-go):
+     a compact row with the real numbers and **no % bar**.
+  Providers with no quota API at all appear compactly under **No live quota** with an explicit
+  reason — never a fabricated bar. Every provider object in `/usage` carries a server-computed
+  `surface` (`quota` | `attention` | `balance` | `none`); against an older backend without the
+  field, the page falls back to deriving it from the payload.
 - **Colours** follow the remaining percentage as displayed: **0% red, 1–30% orange, above 30%
   green**, on percentages, bars, and the status-bar chip dot.
 - **Status-bar chip.** AUTO (default) tracks the worst remaining window across visible providers;
@@ -36,8 +46,17 @@ and the original [lvabarajithan/hermes-ai-usage-tracker](https://github.com/lvab
 - **Antigravity ACP (`antigravity-acp`)** — live 5h + weekly windows for Gemini and Claude & GPT
   model pools via Hermes' provider usage hook, with a profile-isolated `agy usage --json` fallback
   (`AGY_CLI_DISABLE_AUTO_UPDATE=true`).
+- **Three surfaces, no silent drops** — one server-computed `surface` per provider (`quota`,
+  `attention`, `balance`, `none`), so a failing provider shouts in the grid instead of vanishing
+  into the no-quota list, and a real balance gets a row without a fabricated bar.
+- **Worst-window hero and chip** — the card hero, its label suffix and the **AUTO** status-bar chip
+  read the window with the lowest remaining percent, so a drained pool is visible even when another
+  window on the same account is full. A **pinned** chip stays on that provider's first window
+  (session / 5h), as documented above. Percentages are never summed or averaged.
 - **Per-profile singleflight** — concurrent `/usage` refreshes for the same profile share a single
   backend probe instead of spawning duplicate HTTP/CLI calls.
+- **30-minute Mistral plan cache** — `plan_name` from `/billing/subscription` is cached in memory
+  per profile+provider; the budget rows themselves are never cached and stay isolated.
 - **Side-by-side cache isolation** — `queryKey` scoped to `quota-deck`, so Quota Deck can coexist
   with other quota plugins on the shared desktop `QueryClient`.
 
@@ -107,8 +126,9 @@ backend.
 
 ## Privacy & Security Disclosure
 
-- **Read-only:** nothing is written except an in-memory 60 s per-profile cache and three
-  plugin-scoped UI preferences (`hidden-providers-v1`, `selected-profile-v1`, `chip-provider-v1`).
+- **Read-only:** nothing is written except an in-memory 60 s per-profile cache, a 30-minute
+  in-memory Mistral plan cache (profile+provider), and three plugin-scoped UI preferences
+  (`hidden-providers-v1`, `selected-profile-v1`, `chip-provider-v1`).
 - **In-process credentials:** secrets are resolved through Hermes' scoped APIs (`get_secret` /
   Hermes resolvers) and never serialized to the UI. Wire errors expose only class name / HTTP
   status — never exception text or subprocess stderr.

@@ -310,9 +310,11 @@ test('page: tracked provider is a card with a hero percent; providers without wi
   assert.doesNotMatch(text, /probed|fetched|Status Bar/)
   const hero = findAll(tree, n => n.props?.style?.fontSize === 30)
   assert.equal(hero.length, 1)
-  assert.equal(hero[0].props.children, '79%')
-  assert.equal(hero[0].props.style.color, 'var(--ui-green)')
-  assert.match(text, /left · Current session/)
+  // SPEC S1: the card hero is the provider's WORST window (0%), never windows[0] (79%).
+  assert.equal(hero[0].props.children, '0%')
+  assert.equal(hero[0].props.style.color, 'var(--ui-red)')
+  assert.match(text, /left · Current week/)
+  assert.doesNotMatch(text, /left · Current session/)
   const bars = findAll(tree, n => n.props?.style?.width)
   assert.deepEqual(bars.map(n => [n.props.style.width, n.props.style.background]),
     [['79%', 'var(--ui-green)'], ['0%', 'var(--ui-red)']])
@@ -700,4 +702,126 @@ test('shared QueryClient cache stays isolated from quota-watch on the same profi
     85
   )
   assert.equal(labelOf(chip.render()), '85% · Codex')
+})
+
+// --------------------------------------------------- v1.1 S1/S2/S3 surfaces
+
+test('S1: hero, label suffix and chip all read the provider\'s worst window', async () => {
+  const antigravity = {
+    id: 'antigravity-acp', label: 'Antigravity ACP', surface: 'quota',
+    quota: { available: true, plan: 'Pro', windows: [
+      { label: 'Gemini · 5h', remaining_percent: 30.36 },
+      { label: 'Gemini · Weekly', remaining_percent: 28.82 },
+      { label: 'Claude & GPT · 5h', remaining_percent: 100 },
+      { label: 'Claude & GPT · Weekly', remaining_percent: 91 }
+    ] }
+  }
+  const harness = await chipHarness({ data: payload(antigravity) })
+  const tree = harness.renderPage()
+  const text = textOf(tree)
+
+  // Hero = lowest remaining_percent (28.82), not windows[0] (30.36) and not a sum.
+  const hero = findAll(tree, n => n.props?.style?.fontSize === 30)
+  assert.equal(hero.length, 1)
+  assert.equal(hero[0].props.children, '28.82%')
+  assert.equal(hero[0].props.style.color, 'var(--ui-orange)')
+  assert.match(text, /left · Gemini · Weekly/)
+  assert.doesNotMatch(text, /left · Gemini · 5h/)
+
+  // Every window keeps its own bar: nothing is summed or averaged.
+  const bars = findAll(tree, n => n.props?.style?.width)
+  assert.deepEqual(bars.map(n => n.props.style.width), ['30%', '29%', '100%', '91%'])
+
+  // ...and the status-bar chip shows the same binding window.
+  assert.equal(labelOf(harness.render()), '28.82% · Antigravity ACP')
+  assert.match(harness.render().props.title, /Gemini · Weekly window/)
+})
+
+test('S2: a failing provider stays tracked, renders inside the grid as an attention card, never under "No live quota"', async () => {
+  const data = {
+    timezone: 'UTC', generated_at: '2030-01-15T08:48:00Z', profile: 'default',
+    providers: [
+      { id: 'anthropic', label: 'Claude Code', surface: 'quota',
+        quota: { available: true, windows: [{ label: 'Weekly', remaining_percent: 42 }] } },
+      { id: 'openai-codex', label: 'Codex', surface: 'attention',
+        quota: { available: false, windows: [], details: [], unavailable_reason: 'HTTP 401' } }
+    ]
+  }
+  const harness = await chipHarness({ data })
+  const tree = harness.renderPage()
+  const text = textOf(tree)
+
+  // A failing provider must not shrink the tracked count.
+  assert.match(text, /default · 2 tracked/)
+  // It stays inside the one grid, next to the healthy card.
+  const grid = findAll(tree, n => n.type === 'div' && n.props?.className === 'grid gap-3')
+  assert.equal(grid.length, 1)
+  assert.deepEqual(
+    findAll(grid[0], n => n.props?.['data-surface']).map(n => n.props['data-surface']),
+    ['quota', 'attention']
+  )
+  const attention = findAll(tree, n => n.props?.['data-surface'] === 'attention')
+  assert.equal(attention.length, 1)
+  assert.equal(attention[0].props.style.borderColor, 'var(--ui-red)')
+  assert.doesNotMatch(textOf(attention[0]), /SUPER-SECRET|Traceback|stderr/)
+  // ...and it is never listed as having no live quota.
+  assert.doesNotMatch(text, /No live quota/)
+})
+
+test('S2: a provider with a real balance renders as a numbers row with no percentage bar', async () => {
+  const data = {
+    timezone: 'UTC', generated_at: '2030-01-15T08:48:00Z', profile: 'default',
+    providers: [
+      { id: 'anthropic', label: 'Claude Code', surface: 'quota',
+        quota: { available: true, windows: [{ label: 'Weekly', remaining_percent: 55 }] } },
+      { id: 'deepseek', label: 'DeepSeek', surface: 'balance',
+        quota: { available: true, windows: [], details: ['USD 42.50 balance'] } }
+    ]
+  }
+  const harness = await chipHarness({ data })
+  const tree = harness.renderPage()
+  const text = textOf(tree)
+
+  // A balance is not a quota: it does not inflate "tracked" and is not a failure.
+  assert.match(text, /1 tracked/)
+  const rows = findAll(tree, n => n.props?.['data-surface'] === 'balance')
+  assert.equal(rows.length, 1)
+  assert.match(text, /Balance/)
+  assert.match(textOf(rows[0]), /DeepSeek/)
+  assert.match(textOf(rows[0]), /USD 42\.50 balance/)
+  assert.doesNotMatch(textOf(rows[0]), /\d+%/)
+  assert.equal(findAll(rows[0], n => n.props?.style?.width).length, 0, 'a balance row has no % bar')
+  assert.doesNotMatch(text, /No live quota/)
+})
+
+test('S3: a backend without `surface` keeps the legacy derivation', async () => {
+  const data = {
+    timezone: 'UTC', generated_at: '2030-01-15T08:48:00Z', profile: 'default',
+    providers: [
+      { id: 'anthropic', label: 'Claude Code',
+        quota: { available: true, windows: [
+          { label: 'Current session', remaining_percent: 79 },
+          { label: 'Current week', remaining_percent: 12 }
+        ] } },
+      { id: 'deepseek', label: 'DeepSeek', quota: { available: true, windows: [], details: ['USD 5 balance'] } },
+      { id: 'custom', label: 'Custom endpoint', quota: { available: false, windows: [], unavailable_reason: 'No public quota API.' } }
+    ]
+  }
+  const harness = await chipHarness({ data })
+  const tree = harness.renderPage()
+  const text = textOf(tree)
+
+  // Legacy: a numeric window is still a card, and the hero is still the worst window...
+  assert.match(text, /1 tracked/)
+  const hero = findAll(tree, n => n.props?.style?.fontSize === 30)
+  assert.equal(hero.length, 1)
+  assert.equal(hero[0].props.children, '12%')
+  assert.match(text, /left · Current week/)
+  // ...everything else stays in the collapsible no-quota list, with no invented surface.
+  assert.equal(findAll(tree, n => n.props?.['data-surface'] === 'balance').length, 0)
+  assert.equal(findAll(tree, n => n.props?.['data-surface'] === 'attention').length, 0)
+  assert.match(text, /No live quota/)
+  assert.ok(text.indexOf('DeepSeek') > text.indexOf('No live quota'))
+  assert.ok(text.indexOf('Custom endpoint') > text.indexOf('No live quota'))
+  assert.match(text, /No public quota API\./)
 })

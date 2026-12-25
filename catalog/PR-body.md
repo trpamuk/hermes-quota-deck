@@ -54,7 +54,8 @@ base with substantial new capabilities and tests:
 - **Per-profile singleflight** coalescing in the backend so concurrent refreshes never spawn
   duplicate CLI/HTTP probes;
 - **Side-by-side cache isolation** (`queryKey: [ID, ...]`) verified by unit tests;
-- Automated CI covering 28 Node rendering/isolation tests + 17 Python backend unit tests.
+- Automated CI covering 32 Node rendering/isolation tests + 58 Python backend unit tests (surfaces,
+  plan cache, the 403 profile gate and the state.db activity read included).
 
 ## Checklist
 

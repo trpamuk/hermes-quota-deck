@@ -42,6 +42,9 @@ log = logging.getLogger(__name__)
 router = APIRouter()
 
 _CACHE_TTL_SECONDS = 60.0
+# ``plan_name`` only changes when the account's plan does and it sits on the latency path of
+# every quota refresh, so it gets its own 30-minute cache (SPEC §S4).
+_PLAN_CACHE_TTL_SECONDS = 30 * 60.0
 _PROBE_TIMEOUT = 12.0
 _MAX_WORKERS = 6
 # How far back a provider's activity still counts as "active" (drives inclusion).
@@ -49,6 +52,11 @@ _ACTIVITY_WINDOW_DAYS = 30
 
 _cache_lock = threading.Lock()
 _cache: dict[str, Any] = {}
+
+# ``(profile home, provider) -> (expires_at, plan title)`` for Mistral's ``plan_name``.
+# Keyed on the *bound* profile home, so two profiles on one gateway never share a plan.
+_plan_lock = threading.Lock()
+_plan_cache: dict[tuple[str, str], tuple[float, str]] = {}
 
 
 class _InflightBuild:
@@ -84,6 +92,33 @@ _FALLBACK_LABELS = {
     "vibe-cli": "Mistral Vibe (CLI)",
     "mistral": "Mistral API",
     "antigravity-acp": "Antigravity ACP",
+    # Catalog ids that have no profile in the provider registry, so
+    # ``providers.list_providers()`` never returns them. They ARE reachable:
+    # ``_normalize_provider`` turns ``openai`` into ``openai-api`` and real
+    # ``state.db`` rows carry them. These seeds are load-bearing — without them
+    # ``_configured_providers()`` stops walking the id, so a provider with
+    # credentials but no recent activity disappears from the page entirely, and
+    # the survivors get a wrong reason ("not in the Hermes catalog") plus a
+    # title-cased label. Keep them titled the way the catalog titles them.
+    "moa": "Mixture of Agents",
+    "openai-api": "OpenAI API",
+    "tencent-tokenplan": "Tencent TokenPlan",
+    "xai-oauth": "xAI Grok OAuth (SuperGrok / Premium+)",
+    # Registry ids whose ``display_name`` is empty in ``providers.list_providers()``,
+    # so the registry path would otherwise leave the raw slug (``ai-gateway``,
+    # ``bedrock``, ``vertex`` …) as the label. Titles copied from the catalog.
+    "ai-gateway": "Vercel AI Gateway",
+    "alibaba": "Qwen Cloud",
+    "arcee": "Arcee AI",
+    "bedrock": "AWS Bedrock",
+    "kilocode": "Kilo Code",
+    "kimi-coding-cn": "Kimi / Moonshot (China)",
+    "minimax-cn": "MiniMax (China)",
+    "ollama-cloud": "Ollama Cloud",
+    "qwen-oauth": "Qwen OAuth (Portal)",
+    "stepfun": "StepFun Step Plan",
+    "vertex": "Google Vertex AI",
+    "xiaomi": "Xiaomi MiMo",
 }
 
 # Providers whose subscription quota can be read live.
@@ -118,6 +153,66 @@ _ENV_HINTS = {
 
 
 # --------------------------------------------------------------------------
+# Hermes core adapter (catalog rule 9)
+# --------------------------------------------------------------------------
+# Rule 9 asks for public surfaces only. Two private imports already had public
+# equivalents and are gone from this module: ``_PROVIDER_LABELS`` now comes from
+# ``providers.list_providers()`` and the credential-pool read from
+# ``agent.credential_pool``. Everything still private is gathered here so a future
+# core release can delete one wrapper instead of hunting the whole file; each one
+# names the public seam it needs.
+
+
+def _bind_profile_scope(home: Path):
+    """Context manager binding ``home``'s whole profile scope, or ``None`` if unavailable.
+
+    Needs a public seam: a documented ``ctx.profile_scope(home)``. Today only
+    ``agent.runtime_scope.bind_profile_scope`` binds home *and* secret scope, and
+    ``agent.secret_scope.get_secret`` fails closed without it on a multiplexing gateway.
+    """
+    try:
+        from agent.runtime_scope import bind_profile_scope  # noqa: PLC0415 - lazy, rule 9 adapter
+    except Exception:  # noqa: BLE001
+        return None
+    return bind_profile_scope(home)
+
+
+def _list_profiles():
+    """All local profiles — needs a public profile-listing seam on the plugin API."""
+    from hermes_cli.profiles import list_profiles  # noqa: PLC0415 - lazy, rule 9 adapter
+
+    return list_profiles()
+
+
+def _resolve_runtime_provider(provider: str) -> dict[str, Any]:
+    """Resolved runtime credentials for one provider — needs a public ``ctx.credentials`` seam."""
+    from hermes_cli.runtime_provider import resolve_runtime_provider  # noqa: PLC0415
+
+    return resolve_runtime_provider(requested=provider) or {}
+
+
+def _nous_portal_account_info(force_fresh: bool = True):
+    """Nous Portal account read — needs a public portal-account seam."""
+    from hermes_cli.nous_account import get_nous_portal_account_info  # noqa: PLC0415
+
+    return get_nous_portal_account_info(force_fresh=force_fresh)
+
+
+def _copilot_token():
+    """GitHub Copilot token — needs a public ``resolve_copilot_token`` on the plugin API."""
+    from hermes_cli.copilot_auth import resolve_copilot_token  # noqa: PLC0415
+
+    return resolve_copilot_token()
+
+
+def _core_timezone_name() -> str:
+    """The bound profile's IANA timezone — needs a public ``ctx.timezone`` seam."""
+    from hermes_time import get_timezone_name  # noqa: PLC0415
+
+    return str(get_timezone_name() or "")
+
+
+# --------------------------------------------------------------------------
 # Profile scoping
 # --------------------------------------------------------------------------
 
@@ -134,11 +229,10 @@ def _run_in_home(home: Optional[Path], fn: Callable[[], Any]) -> Any:
     workers do NOT inherit the caller's context, so every worker binds it
     itself).
     """
-    try:
-        from agent.runtime_scope import bind_profile_scope
-    except Exception:  # noqa: BLE001
+    scope = _bind_profile_scope(home or _server_home())
+    if scope is None:
         return fn()
-    with bind_profile_scope(home or _server_home()):
+    with scope:
         return fn()
 
 
@@ -178,9 +272,7 @@ def _profile_rows() -> list[dict[str, Any]]:
         pass
     rows: list[dict[str, Any]] = []
     try:
-        from hermes_cli.profiles import list_profiles
-
-        for info in list_profiles():
+        for info in _list_profiles():
             try:
                 path = Path(info.path).resolve()
             except OSError:
@@ -228,14 +320,39 @@ def _resolve_profile(name: Optional[str]) -> tuple[Optional[Path], Optional[str]
 
 
 def _provider_labels() -> dict[str, str]:
-    try:
-        from hermes_cli.models_catalog_static import _PROVIDER_LABELS  # type: ignore
+    """Provider id → display label, from public surfaces only (catalog rule 9).
 
-        labels = {str(k): str(v) for k, v in dict(_PROVIDER_LABELS).items()}
-        return labels or dict(_FALLBACK_LABELS)
-    except Exception:  # noqa: BLE001
-        log.debug("provider catalog unavailable, using fallback labels", exc_info=True)
-        return dict(_FALLBACK_LABELS)
+    ``providers.list_providers()`` is on the published plugin API, so the private
+    ``hermes_cli.models_catalog_static._PROVIDER_LABELS`` import is gone. That registry
+    is authoritative where it has a ``display_name``; ``_FALLBACK_LABELS`` only fills
+    what it leaves blank — which is a lot, including every catalog id with no profile
+    at all (``moa``, ``openai-api``, ``tencent-tokenplan``, ``xai-oauth``).
+
+    The seed half is load-bearing, not a cosmetic default: ``_configured_providers()``
+    walks this map to find credentials, so an id missing here is a provider the backend
+    stops noticing, and ``_build_payload`` falls back to "Provider not in the Hermes
+    catalog." for it — which is false for a catalog id. Precedence is registry first so a
+    core rename shows up here for free; the seed never overrides a name core ships.
+    ``ProviderLabelCoverage`` in ``tests/test_backend_gaps.py`` pins both halves.
+    """
+    labels = dict(_FALLBACK_LABELS)
+    try:
+        from providers import list_providers  # public plugin API
+
+        for profile in list_providers():
+            name = str(getattr(profile, "name", "") or "").strip()
+            if not name:
+                continue
+            display = str(getattr(profile, "display_name", "") or "").strip()
+            # Registry first: a name core ships wins over our seed, so a rename upstream
+            # lands here without a plugin edit. The seed fills the blanks — and every
+            # registry name stays a key even when both are empty, because
+            # ``_configured_providers`` walks this map to find credentials: dropping one
+            # would silently narrow the providers this backend notices.
+            labels[name] = display or labels.get(name) or name
+    except Exception:  # noqa: BLE001 - a registry hiccup must not blank the page
+        log.debug("provider registry unavailable, using fallback labels", exc_info=True)
+    return labels
 
 
 def _normalize_provider(raw: str) -> str:
@@ -301,9 +418,18 @@ def _iso(value: Any) -> Optional[str]:
     return None
 
 
-def _unavailable(reason: str, *, source: str = "") -> dict[str, Any]:
+def _unavailable(reason: str, *, source: str = "", error: bool = False) -> dict[str, Any]:
+    """A provider's non-quota answer.
+
+    ``error`` marks a probe that *failed* (rejected credential, HTTP status, timeout,
+    unreadable payload) or came back with nothing usable. Those providers are reported as
+    the ``attention`` surface instead of dropping into the grey no-quota list; a provider
+    that simply has no key here, or whose endpoint is not offered for its account tier,
+    stays ``none``.
+    """
     return {"available": False, "source": source, "title": "Account limits", "plan": None,
-            "windows": [], "details": [], "unavailable_reason": reason, "fetched_at": None}
+            "windows": [], "details": [], "unavailable_reason": reason, "fetched_at": None,
+            "probe_error": bool(error)}
 
 
 def _describe_error(exc: BaseException) -> str:
@@ -331,9 +457,7 @@ class _ProbeUnsupported(Exception):
 
 def _runtime_key(provider: str) -> Optional[str]:
     try:
-        from hermes_cli.runtime_provider import resolve_runtime_provider
-
-        runtime = resolve_runtime_provider(requested=provider) or {}
+        runtime = _resolve_runtime_provider(provider)
         key = str(runtime.get("api_key") or "").strip()
         return key or None
     except Exception:  # noqa: BLE001 - missing creds are a normal state, not an error
@@ -364,15 +488,20 @@ def _serialize_snapshot(snapshot: Any) -> dict[str, Any]:
             "reset_at": _iso(getattr(window, "reset_at", None)),
             "detail": getattr(window, "detail", None),
         })
+    available = bool(getattr(snapshot, "available", False))
+    reason = getattr(snapshot, "unavailable_reason", None)
     return {
-        "available": bool(getattr(snapshot, "available", False)),
+        "available": available,
         "source": str(getattr(snapshot, "source", "") or ""),
         "title": str(getattr(snapshot, "title", "") or "Account limits"),
         "plan": getattr(snapshot, "plan", None),
         "windows": windows,
         "details": [str(d) for d in (getattr(snapshot, "details", ()) or ())],
-        "unavailable_reason": getattr(snapshot, "unavailable_reason", None),
+        "unavailable_reason": reason,
         "fetched_at": _iso(getattr(snapshot, "fetched_at", None)),
+        # A snapshot that reports itself unavailable *with a reason* is a failed read of a
+        # configured account, not a provider that has no quota API.
+        "probe_error": bool(reason) and not available,
     }
 
 
@@ -389,9 +518,7 @@ def _probe_nous() -> dict[str, Any]:
     from agent.account_usage import build_nous_credits_snapshot
 
     def _fetch():
-        from hermes_cli.nous_account import get_nous_portal_account_info
-
-        return get_nous_portal_account_info(force_fresh=True)
+        return _nous_portal_account_info(force_fresh=True)
 
     with ThreadPoolExecutor(max_workers=1) as pool:
         info = pool.submit(contextvars.copy_context().run, _fetch).result(timeout=_PROBE_TIMEOUT)
@@ -403,12 +530,10 @@ def _probe_nous() -> dict[str, Any]:
 
 
 def _probe_copilot() -> dict[str, Any]:
-    from hermes_cli.copilot_auth import resolve_copilot_token
-
     try:
-        token, _ = resolve_copilot_token()
+        token, _ = _copilot_token()
     except Exception as exc:  # noqa: BLE001
-        return _unavailable(f"No GitHub Copilot token available ({type(exc).__name__}).")
+        return _unavailable(f"No GitHub Copilot token available ({type(exc).__name__}).", error=True)
     if not token:
         return _unavailable("No GitHub Copilot token available. Run `hermes auth` to sign in.")
     headers = {
@@ -423,13 +548,13 @@ def _probe_copilot() -> dict[str, Any]:
             response = client.get("https://api.github.com/copilot_internal/user", headers=headers)
             if response.status_code in (401, 403):
                 return _unavailable("GitHub rejected the Copilot token (HTTP %d) — re-run `hermes auth`."
-                                    % response.status_code, source="copilot_internal")
+                                    % response.status_code, source="copilot_internal", error=True)
             if response.status_code >= 400:
                 return _unavailable(f"Copilot quota endpoint returned HTTP {response.status_code}.",
-                                    source="copilot_internal")
+                                    source="copilot_internal", error=True)
             payload = response.json() or {}
     except Exception as exc:  # noqa: BLE001
-        return _unavailable(f"Copilot quota probe failed: {_describe_error(exc)}", source="copilot_internal")
+        return _unavailable(f"Copilot quota probe failed: {_describe_error(exc)}", source="copilot_internal", error=True)
 
     snapshots = payload.get("quota_snapshots") or {}
     reset_at = payload.get("quota_reset_date") or payload.get("limited_user_reset_date")
@@ -458,7 +583,7 @@ def _probe_copilot() -> dict[str, Any]:
     if isinstance(overage, (int, float)) and overage > 0:
         details.append(f"Overage requests used: {overage:g}")
     if not windows and not details:
-        return _unavailable("Copilot returned no quota windows for this account.", source="copilot_internal")
+        return _unavailable("Copilot returned no quota windows for this account.", source="copilot_internal", error=True)
     return {"available": True, "source": "copilot_internal", "title": "GitHub Copilot limits",
             "plan": plan if isinstance(plan, str) else None, "windows": windows, "details": details,
             "unavailable_reason": None, "fetched_at": datetime.now(timezone.utc).isoformat()}
@@ -472,11 +597,11 @@ def _probe_opencode_go() -> dict[str, Any]:
         payload = _get_json("https://opencode.ai/zen/go/v1/usage",
                             {"Authorization": f"Bearer {key}", "Accept": "application/json"})
     except _ProbeAuthError as exc:  # noqa: BLE001
-        return _unavailable(f"OpenCode Go rejected the API key ({_describe_error(exc)}).", source="zen_go_usage")
+        return _unavailable(f"OpenCode Go rejected the API key ({_describe_error(exc)}).", source="zen_go_usage", error=True)
     except _ProbeUnsupported as exc:  # noqa: BLE001
         return _unavailable(f"OpenCode Go quota not available for this account ({_describe_error(exc)}).", source="zen_go_usage")
     except Exception as exc:  # noqa: BLE001
-        return _unavailable(f"OpenCode Go quota probe failed: {_describe_error(exc)}", source="zen_go_usage")
+        return _unavailable(f"OpenCode Go quota probe failed: {_describe_error(exc)}", source="zen_go_usage", error=True)
     usage = payload.get("usage") or {}
     windows = []
     for field, label in (("rolling", "Rolling (5h)"), ("weekly", "Weekly"), ("monthly", "Monthly")):
@@ -488,7 +613,7 @@ def _probe_opencode_go() -> dict[str, Any]:
         windows.append(_window(label, float(percent), entry.get("resetsAt"),
                                None if status in (None, "ok") else f"status: {status}"))
     if not windows:
-        return _unavailable("OpenCode Go returned no usage windows.", source="zen_go_usage")
+        return _unavailable("OpenCode Go returned no usage windows.", source="zen_go_usage", error=True)
     return {"available": True, "source": "zen_go_usage", "title": "OpenCode Go limits", "plan": "Go",
             "windows": windows, "details": [], "unavailable_reason": None,
             "fetched_at": datetime.now(timezone.utc).isoformat()}
@@ -504,7 +629,7 @@ def _probe_opencode_zen() -> dict[str, Any]:
         except _ProbeUnsupported:
             continue
         except _ProbeAuthError as exc:  # noqa: BLE001
-            return _unavailable(f"OpenCode Zen rejected the API key ({_describe_error(exc)}).", source="zen_credits")
+            return _unavailable(f"OpenCode Zen rejected the API key ({_describe_error(exc)}).", source="zen_credits", error=True)
         except Exception:  # noqa: BLE001
             continue
         data = payload.get("data") if isinstance(payload.get("data"), dict) else payload
@@ -532,11 +657,11 @@ def _probe_zai() -> dict[str, Any]:
         payload = _get_json("https://api.z.ai/api/monitor/usage/quota/limit",
                             {"Authorization": f"Bearer {key}", "Accept": "application/json"})
     except _ProbeAuthError as exc:  # noqa: BLE001
-        return _unavailable(f"Z.AI rejected the API key ({_describe_error(exc)}).", source="zai_quota")
+        return _unavailable(f"Z.AI rejected the API key ({_describe_error(exc)}).", source="zai_quota", error=True)
     except _ProbeUnsupported as exc:  # noqa: BLE001
         return _unavailable(f"Z.AI quota not available for this account ({_describe_error(exc)}).", source="zai_quota")
     except Exception as exc:  # noqa: BLE001
-        return _unavailable(f"Z.AI quota probe failed: {_describe_error(exc)}", source="zai_quota")
+        return _unavailable(f"Z.AI quota probe failed: {_describe_error(exc)}", source="zai_quota", error=True)
     windows: list[dict[str, Any]] = []
     for item in payload.get("limits") or []:
         if not isinstance(item, dict):
@@ -561,7 +686,7 @@ def _probe_zai() -> dict[str, Any]:
         if window["used_percent"] is not None:
             windows.append(window)
     if not windows:
-        return _unavailable("Z.AI returned no parseable quota limits.", source="zai_quota")
+        return _unavailable("Z.AI returned no parseable quota limits.", source="zai_quota", error=True)
     return {"available": True, "source": "zai_quota", "title": "Z.AI coding plan limits", "plan": None,
             "windows": windows, "details": [], "unavailable_reason": None,
             "fetched_at": datetime.now(timezone.utc).isoformat()}
@@ -575,11 +700,11 @@ def _probe_kimi() -> dict[str, Any]:
         payload = _get_json("https://api.kimi.com/coding/v1/usages",
                             {"Authorization": f"Bearer {key}", "Accept": "application/json"})
     except _ProbeAuthError as exc:  # noqa: BLE001
-        return _unavailable(f"Kimi rejected the API key ({_describe_error(exc)}).", source="kimi_usages")
+        return _unavailable(f"Kimi rejected the API key ({_describe_error(exc)}).", source="kimi_usages", error=True)
     except _ProbeUnsupported as exc:  # noqa: BLE001
         return _unavailable(f"Kimi coding plan quota not available for this account ({_describe_error(exc)}).", source="kimi_usages")
     except Exception as exc:  # noqa: BLE001
-        return _unavailable(f"Kimi quota probe failed: {_describe_error(exc)}", source="kimi_usages")
+        return _unavailable(f"Kimi quota probe failed: {_describe_error(exc)}", source="kimi_usages", error=True)
 
     windows: list[dict[str, Any]] = []
     usage = payload.get("usage") or {}
@@ -600,7 +725,7 @@ def _probe_kimi() -> dict[str, Any]:
                                    float(entry["percentage"]),
                                    entry.get("resetTime") or entry.get("reset_time")))
     if not windows:
-        return _unavailable("Kimi returned no parseable usage windows.", source="kimi_usages")
+        return _unavailable("Kimi returned no parseable usage windows.", source="kimi_usages", error=True)
     return {"available": True, "source": "kimi_usages", "title": "Kimi coding plan limits", "plan": None,
             "windows": windows, "details": [], "unavailable_reason": None,
             "fetched_at": datetime.now(timezone.utc).isoformat()}
@@ -618,14 +743,14 @@ def _probe_minimax() -> dict[str, Any]:
             payload = _get_json(url, {"Authorization": f"Bearer {key}", "Accept": "application/json"})
             break
         except _ProbeAuthError as exc:  # noqa: BLE001
-            return _unavailable(f"MiniMax rejected the API key ({_describe_error(exc)}).", source="minimax_remains")
+            return _unavailable(f"MiniMax rejected the API key ({_describe_error(exc)}).", source="minimax_remains", error=True)
         except _ProbeUnsupported as exc:  # noqa: BLE001
             return _unavailable(f"MiniMax coding plan quota not available for this account ({_describe_error(exc)}).",
                                 source="minimax_remains")
         except Exception as exc:  # noqa: BLE001
             last_error = _describe_error(exc)
     if payload is None:
-        return _unavailable(f"MiniMax quota probe failed: {last_error}", source="minimax_remains")
+        return _unavailable(f"MiniMax quota probe failed: {last_error}", source="minimax_remains", error=True)
 
     windows: list[dict[str, Any]] = []
     for row in payload.get("model_remains") or []:
@@ -640,7 +765,7 @@ def _probe_minimax() -> dict[str, Any]:
                 windows.append(_window(f"{model_name} · {label}", (total - left) / total * 100.0, None,
                                        f"{left:g} of {total:g} left"))
     if not windows:
-        return _unavailable("MiniMax returned no parseable coding-plan rows.", source="minimax_remains")
+        return _unavailable("MiniMax returned no parseable coding-plan rows.", source="minimax_remains", error=True)
     return {"available": True, "source": "minimax_remains", "title": "MiniMax coding plan limits", "plan": None,
             "windows": windows, "details": [], "unavailable_reason": None,
             "fetched_at": datetime.now(timezone.utc).isoformat()}
@@ -654,12 +779,12 @@ def _probe_deepseek() -> dict[str, Any]:
         payload = _get_json("https://api.deepseek.com/user/balance",
                             {"Authorization": f"Bearer {key}", "Accept": "application/json"})
     except Exception as exc:  # noqa: BLE001
-        return _unavailable(f"DeepSeek balance probe failed: {_describe_error(exc)}", source="deepseek_balance")
+        return _unavailable(f"DeepSeek balance probe failed: {_describe_error(exc)}", source="deepseek_balance", error=True)
     details = [f"{info.get('currency') or ''} {info.get('total_balance')} balance".strip()
                for info in payload.get("balance_infos") or []
                if isinstance(info, dict) and info.get("total_balance") is not None]
     if not details:
-        return _unavailable("DeepSeek returned no balance rows.", source="deepseek_balance")
+        return _unavailable("DeepSeek returned no balance rows.", source="deepseek_balance", error=True)
     return {"available": True, "source": "deepseek_balance", "title": "DeepSeek balance", "plan": None,
             "windows": [], "details": details, "unavailable_reason": None,
             "fetched_at": datetime.now(timezone.utc).isoformat()}
@@ -705,6 +830,39 @@ def _mistral_key(provider: str) -> Optional[str]:
     return key or _secret_key("MISTRAL_API_KEY")
 
 
+def _mistral_plan(provider: str, auth: dict[str, str]) -> Optional[str]:
+    """The account's plan title, cached in memory for 30 min per profile+provider (SPEC §S4).
+
+    ``/billing/subscription`` names the whole plan, so it does not change between refreshes:
+    reading it on every quota poll is latency against the same rate limit as the budget row.
+    The cache key is the *bound* profile home plus the provider, so two profiles on one gateway
+    never see each other's plan and the two Mistral budget rows keep separate entries. A failed
+    read is never cached — the plan line is cosmetic and the next refresh may succeed.
+    """
+    try:
+        home = str(_hermes_home())
+    except Exception:  # noqa: BLE001 - no bindable home means no cache, never a failure
+        home = ""
+    key = (home, provider)
+    now = time.time()
+    with _plan_lock:
+        entry = _plan_cache.get(key)
+        if entry is not None and entry[0] > now:
+            return entry[1] or None
+    try:
+        subscription = _get_json(_MISTRAL_BILLING_BASE + "/billing/subscription", auth)
+    except Exception:  # noqa: BLE001 - the plan line is cosmetic; the window still stands
+        log.debug("mistral subscription read failed", exc_info=True)
+        return None
+    name = subscription.get("plan_name") if isinstance(subscription, dict) else None
+    plan: Optional[str] = None
+    if isinstance(name, str) and name.strip():
+        plan = _MISTRAL_PLAN_TITLES.get(name.strip().upper(), name.strip())
+    with _plan_lock:
+        _plan_cache[key] = (now + _PLAN_CACHE_TTL_SECONDS, plan or "")
+    return plan
+
+
 def _probe_mistral_billing(provider: str) -> dict[str, Any]:
     """Mistral usage for one provider: the monthly budget row that belongs to it.
 
@@ -723,32 +881,26 @@ def _probe_mistral_billing(provider: str) -> dict[str, Any]:
     try:
         budget = _get_json(_MISTRAL_BILLING_BASE + "/billing/budget", auth)
     except _ProbeAuthError as exc:  # noqa: BLE001
-        return _unavailable(f"Mistral rejected the key ({_describe_error(exc)}).", source=source)
+        return _unavailable(f"Mistral rejected the key ({_describe_error(exc)}).", source=source, error=True)
     except _ProbeUnsupported as exc:  # noqa: BLE001
         return _unavailable(f"Mistral billing is not offered for this account ({_describe_error(exc)}).",
                             source=source)
     except Exception as exc:  # noqa: BLE001
-        return _unavailable(f"Mistral billing probe failed: {_describe_error(exc)}", source=source)
+        return _unavailable(f"Mistral billing probe failed: {_describe_error(exc)}", source=source, error=True)
 
     block = budget.get(budget_key) if isinstance(budget, dict) else None
     if not isinstance(block, dict):
-        return _unavailable(f"Mistral returned no {budget_key} row for this account.", source=source)
+        return _unavailable(f"Mistral returned no {budget_key} row for this account.", source=source, error=True)
     # Only this row's number. The payload also carries a budget-level ``usage_percentage``
     # (the merged figure of whichever budget is active), and reading it here would let the
     # other budget's number land on this card.
     percent = block.get("usage_percentage")
     if not isinstance(percent, (int, float)) or isinstance(percent, bool):
         return _unavailable(f"Mistral returned no usage percentage for the {budget_key} row.",
-                            source=source)
+                            source=source, error=True)
 
-    plan = None
-    try:
-        subscription = _get_json(_MISTRAL_BILLING_BASE + "/billing/subscription", auth)
-        name = subscription.get("plan_name")
-        if isinstance(name, str) and name.strip():
-            plan = _MISTRAL_PLAN_TITLES.get(name.strip().upper(), name.strip())
-    except Exception:  # noqa: BLE001 - the plan line is cosmetic; the window still stands
-        log.debug("mistral subscription read failed", exc_info=True)
+    # 30-minute cache per profile+provider: the plan does not change between refreshes.
+    plan = _mistral_plan(provider, auth)
 
     raw = float(percent)
     details = []
@@ -1016,24 +1168,25 @@ def _probe_antigravity_acp() -> dict[str, Any]:
     try:
         proc = _run_agy_usage(cli, isolated_home)
     except subprocess.TimeoutExpired:
-        return _unavailable("Antigravity quota probe timed out.", source="agy_usage")
+        return _unavailable("Antigravity quota probe timed out.", source="agy_usage", error=True)
     except Exception as exc:  # noqa: BLE001 - wire-safe class name only
-        return _unavailable(f"Antigravity quota probe failed: {_describe_error(exc)}", source="agy_usage")
+        return _unavailable(f"Antigravity quota probe failed: {_describe_error(exc)}", source="agy_usage", error=True)
 
     rc = int(getattr(proc, "returncode", -1))
     if rc != 0:
         return _unavailable(
             f"Antigravity CLI exited with status {rc} (not signed in or unreachable).",
             source="agy_usage",
+            error=True,
         )
 
     try:
         windows, details = _parse_agy_usage_payload(str(getattr(proc, "stdout", "") or ""))
     except ValueError:
-        return _unavailable("Antigravity CLI returned an unreadable usage payload.", source="agy_usage")
+        return _unavailable("Antigravity CLI returned an unreadable usage payload.", source="agy_usage", error=True)
 
     if not windows:
-        return _unavailable("Antigravity CLI returned no quota windows.", source="agy_usage")
+        return _unavailable("Antigravity CLI returned no quota windows.", source="agy_usage", error=True)
 
     return {
         "available": True,
@@ -1081,7 +1234,7 @@ def _configured_providers() -> set[str]:
             configured.add(provider)
             continue
         try:
-            from hermes_cli.auth import read_credential_pool
+            from agent.credential_pool import read_credential_pool  # public plugin API
 
             pool = read_credential_pool(provider)
             entries = pool if isinstance(pool, list) else [
@@ -1124,12 +1277,54 @@ def _timezone_name() -> str:
     answer: it tells the desktop to fall back to the machine's own zone.
     """
     try:
-        from hermes_time import get_timezone_name
-
-        return str(get_timezone_name() or "")
+        return _core_timezone_name()
     except Exception:  # noqa: BLE001 - an unreadable clock must not fail the page
         log.debug("timezone resolution unavailable", exc_info=True)
     return os.environ.get("HERMES_TIMEZONE", "").strip()
+
+
+#: The four surfaces a provider can land on (SPEC §S2/§S3).
+_SURFACES = ("quota", "attention", "balance", "none")
+
+
+def _has_numeric_window(quota: dict[str, Any]) -> bool:
+    """Whether the probe produced at least one window with a real remaining percent."""
+    for window in quota.get("windows") or []:
+        if not isinstance(window, dict):
+            continue
+        value = window.get("remaining_percent")
+        if isinstance(value, (int, float)) and not isinstance(value, bool):
+            return True
+    return False
+
+
+def _surface_for(
+    *,
+    quota_capable: bool,
+    configured: bool,
+    active: bool,
+    quota: dict[str, Any],
+) -> str:
+    """Which of the three surfaces (or ``none``) this provider belongs on.
+
+    * ``quota`` — at least one numeric window.
+    * ``attention`` — quota-capable and in play, but the probe failed (auth, HTTP status,
+      timeout, unreadable payload) or returned nothing usable because of an error.
+    * ``balance`` — no windows but a real balance/credit line.
+    * ``none`` — no quota API for this provider/account.
+
+    A failing provider must never fall through to ``none``: that is the silent drop
+    SPEC §S2 forbids.
+    """
+    if _has_numeric_window(quota):
+        return "quota"
+    if not quota_capable:
+        return "none"
+    if quota.get("probe_error") and (configured or active):
+        return "attention"
+    if quota.get("available") and (quota.get("details") or []):
+        return "balance"
+    return "none"
 
 
 def _build_payload(home: Optional[Path], profile_name: Optional[str]) -> dict[str, Any]:
@@ -1151,7 +1346,7 @@ def _build_payload(home: Optional[Path], profile_name: Optional[str]) -> dict[st
                 try:
                     probes[pid] = future.result()
                 except Exception as exc:  # noqa: BLE001 - one probe must never sink the page
-                    probes[pid] = _unavailable(f"Probe failed: {_describe_error(exc)}")
+                    probes[pid] = _unavailable(f"Probe failed: {_describe_error(exc)}", error=True)
 
     names = sorted(active | configured, key=lambda pid: labels.get(pid, pid).lower())
     providers = []
@@ -1161,14 +1356,23 @@ def _build_payload(home: Optional[Path], profile_name: Optional[str]) -> dict[st
             else "Provider not in the Hermes catalog.",
             source="none",
         )
+        quota_capable = pid in _QUOTA_CAPABLE
         providers.append({
             "id": pid,
             "label": labels.get(pid, pid.replace("-", " ").title()),
             "configured": pid in configured,
-            "quota_capable": pid in _QUOTA_CAPABLE,
+            "quota_capable": quota_capable,
             "active": pid in active,
             "last_active_at": last_seen.get(pid),
             "quota": quota,
+            # Computed here so every client paints the same surface; an older backend
+            # without this field leaves the UI on its legacy derivation (SPEC §S3).
+            "surface": _surface_for(
+                quota_capable=quota_capable,
+                configured=pid in configured,
+                active=pid in active,
+                quota=quota,
+            ),
         })
 
     return {

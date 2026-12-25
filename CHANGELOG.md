@@ -7,6 +7,49 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.1.0] - 2026-12-24
+
+Correctness release: the hero stops masking a drained pool, a failing provider stops
+disappearing, and the backend probes stop being unmeasured.
+
+### Added
+
+- **`surface` field on every provider** in `/usage` — one of `quota`, `attention`,
+  `balance`, `none`, computed server-side from the probe result. An older backend without
+  the field keeps working: the desktop falls back to the previous derivation.
+- **Balance strip** — providers with no windows but a real credit line (`deepseek`,
+  `nous`, pay-as-you-go endpoints) get a compact row with the real numbers and **no % bar**.
+- **Attention cards** — a quota-capable provider whose probe failed (auth, HTTP status,
+  timeout, unreadable payload) stays **inside the grid**, above the no-quota list, carrying
+  the reason class only (`HTTP 401`, `TimeoutError`). It is never listed under *No live quota*
+  and it still counts toward `N tracked`.
+- **Mistral plan cache** — `plan_name` from `/billing/subscription` is cached in memory for
+  30 minutes per profile+provider, so a quota refresh no longer pays that round trip. The
+  per-profile singleflight and the `vibe_budget` / `api_budget` row isolation are unchanged:
+  the two rows never read or fall back to each other.
+- **Backend test coverage** for the parts that had none: the `_resolve_profile` 403 gate,
+  the `state.db` recent-activity read, and the `zai` / `deepseek` probes.
+
+### Changed
+
+- **Hero and the AUTO status-bar chip read the worst window** instead of `windows[0]`: the card
+  shows the window with the lowest remaining percent (ties keep payload order), so a drained
+  Claude pool no longer paints 100% green just because `Gemini · 5h` is full. A **pinned** chip
+  keeps reading that provider's first window, which is unchanged behaviour. With a single window
+  nothing changes; percentages are still never summed or averaged.
+- **Catalog rule 9 cleanup** — private core imports with a public equivalent are gone:
+  `_PROVIDER_LABELS` is replaced by `providers.list_providers()` and the credential-pool read
+  by `agent.credential_pool.read_credential_pool`. The imports that have no public seam yet
+  are gathered in one adapter block, each naming the seam it needs. The four catalog ids the
+  registry has no profile for (`moa`, `openai-api`, `tencent-tokenplan`, `xai-oauth`) stay
+  seeded in the fallback labels: they are reachable (`openai` normalizes to `openai-api`), and
+  dropping them silently removed a configured provider from the page and mislabelled the rest.
+
+### Tests
+
+- `python3 -m unittest discover -s tests` → **58 tests** (was 17 in `1.0.0`).
+- `node --experimental-vm-modules --test desktop/plugin.test.mjs` → **32 tests** (was 28).
+
 ## [1.0.0] - 2026-12-24
 
 Initial standalone release of **Quota Deck** (`id: quota-deck`, route `/quota-deck`, backend

@@ -213,7 +213,12 @@ function resetLabel(iso, tz) {
 
 function pct(value) {
   if (value === null || value === undefined) return '—'
-  return `${Math.round(Number(value))}%`
+  const n = Number(value)
+  if (!Number.isFinite(n)) return '—'
+  // Whole numbers stay whole; a fractional reading keeps up to two decimals so a
+  // 28.82% window is never rounded into the 30% band it is not in (SPEC S1).
+  const rounded = Math.round(n * 100) / 100
+  return Number.isInteger(rounded) ? `${Math.round(n)}%` : `${rounded}%`
 }
 
 /** Tone by REMAINING quota, on the displayed (rounded) percentage so colour and
@@ -238,9 +243,13 @@ function profileLabel(row) {
   return `${row.name}${row.is_default ? ' · default' : ''}${row.gateway_running ? ' · up' : ''}`
 }
 
-/** Worst (lowest) remaining percent across visible providers' windows — drives the chip. */
-/** One provider's tightest numeric window, or null when it reports none. */
-function worstWindowOf(provider) {
+/**
+ * The provider's BINDING window: the one with the lowest `remaining_percent`
+ * (ties keep the earlier window in payload order), or null when it reports no
+ * numeric window. This single helper drives the card hero, its label suffix and
+ * the status-bar chip — windows are never summed or averaged (SPEC S1).
+ */
+function bindingWindowOf(provider) {
   let worst = null
   for (const window of provider?.quota?.windows || []) {
     const remaining = window.remaining_percent
@@ -272,13 +281,13 @@ function firstWindowOf(provider) {
   return null
 }
 
-/** AUTO pick: the tightest window across every provider that isn't hidden. */
+/** AUTO pick: the tightest BINDING window across every provider that isn't hidden. */
 function worstRemaining(payload, hiddenIds) {
   const hidden = hiddenIds || []
   let worst = null
   for (const provider of payload?.providers || []) {
     if (hidden.includes(provider.id)) continue
-    const candidate = worstWindowOf(provider)
+    const candidate = bindingWindowOf(provider)
     if (candidate && (worst === null || candidate.remaining < worst.remaining)) worst = candidate
   }
   return worst
@@ -417,9 +426,25 @@ function resetIn(iso) {
   return rel.charAt(0).toUpperCase() + rel.slice(1)
 }
 
-/** Providers with at least one numeric window are "tracked" (rendered as cards). */
+// The four surfaces a provider can render on (SPEC S2/S3).
+const SURFACES = ['quota', 'attention', 'balance', 'none']
+
+/**
+ * Which surface this provider renders on. The backend marks it (`surface`); a
+ * backend started before v1.1 does not, and then the legacy derivation applies:
+ * a numeric window means a quota card, anything else is the no-quota list.
+ */
+function surfaceOf(provider) {
+  const declared = provider?.surface
+  if (typeof declared === 'string' && SURFACES.includes(declared)) return declared
+  return bindingWindowOf(provider) !== null ? 'quota' : 'none'
+}
+
+/** "Tracked" = a quota card OR an attention card: a failing provider must never
+ *  silently shrink the count (SPEC S2). */
 function isTracked(provider) {
-  return firstWindowOf(provider) !== null
+  const surface = surfaceOf(provider)
+  return surface === 'quota' || surface === 'attention'
 }
 
 /** Why a provider has no live quota: its reason, else its details, else a plain note. */
@@ -529,10 +554,12 @@ function QuotaWindow({ window, tz }) {
 function ProviderCard({ provider, isHidden, pinned, tz }) {
   const windows = provider.quota?.windows || []
   const details = provider.quota?.details || []
-  const hero = firstWindowOf(provider)
+  // The big number, its label suffix and the chip all read the binding (worst) window.
+  const hero = bindingWindowOf(provider)
   const plan = provider.quota?.plan
 
   return jsxs('div', {
+    'data-surface': 'quota',
     className: 'group flex flex-col gap-3.5 rounded-[10px] border border-(--ui-stroke-secondary) p-4',
     style: { background: 'var(--ui-bg-card)' },
     children: [
@@ -591,6 +618,60 @@ function ProviderCard({ provider, isHidden, pinned, tz }) {
             ]
           })
         : null
+    ]
+  })
+}
+
+/** A failing provider keeps its place in the grid and shouts (SPEC S2). Only the
+ *  reason class travels on the wire, never exception text or stderr. */
+function AttentionCard({ provider, isHidden, tz }) {
+  const reason = provider.quota?.unavailable_reason || 'No quota data reported.'
+  // Auth/credential failures are red; a plain transport or timeout failure is amber.
+  const severe = /\b(401|403)\b|auth|credential|expired|rejected|signed in/i.test(reason)
+  const accent = severe ? 'var(--ui-red)' : 'var(--ui-orange)'
+  const plan = provider.quota?.plan
+  return jsxs('div', {
+    'data-surface': 'attention',
+    className: 'group flex flex-col gap-2 rounded-[10px] border p-4',
+    style: { background: 'var(--ui-bg-card)', borderColor: accent },
+    children: [
+      jsxs('div', {
+        className: 'flex items-center gap-2',
+        children: [
+          jsx('span', { className: 'text-[0.8125rem] font-semibold', style: isHidden ? DIM_STYLE : undefined, children: provider.label }),
+          plan ? jsx('span', { className: 'text-[0.6875rem] text-(--ui-text-tertiary)', children: plan }) : null,
+          jsx('span', { className: 'flex-1' }),
+          jsxs('span', {
+            className: isHidden ? ACTION_CLASS_HIDDEN : ACTION_CLASS,
+            children: [jsx(HideButton, { provider, isHidden }, 'hide')]
+          })
+        ]
+      }),
+      jsx('span', {
+        className: 'text-[0.6875rem] font-semibold uppercase tracking-wider',
+        style: { color: accent, opacity: isHidden ? DIM_STYLE.opacity : 1 },
+        children: 'Quota unavailable'
+      }),
+      jsx('span', {
+        className: 'text-xs text-(--ui-text-tertiary)',
+        style: isHidden ? DIM_STYLE : undefined,
+        children: reason
+      }),
+      jsx('span', { className: 'text-[0.6875rem] text-(--ui-text-quaternary)', children: 'Retrying on every refresh.' })
+    ]
+  })
+}
+
+/** A provider with real money/credits but no quota window: numbers, never a bar. */
+function BalanceRow({ provider, isHidden }) {
+  const details = provider.quota?.details || []
+  return jsxs('div', {
+    'data-surface': 'balance',
+    className: 'group flex items-baseline gap-3 border-t border-(--ui-stroke-secondary) py-2 text-xs',
+    children: [
+      jsx('span', { className: 'w-40 shrink-0 font-medium text-(--ui-text-secondary)', style: isHidden ? DIM_STYLE : undefined, children: provider.label }),
+      jsx('span', { className: 'min-w-0 flex-1 text-(--ui-text-tertiary)', style: isHidden ? DIM_STYLE : undefined, children: details.join(' · ') }),
+      jsx('span', { className: isHidden ? ACTION_CLASS_HIDDEN : ACTION_CLASS, children: jsx(HideButton, { provider, isHidden }) })
     ]
   })
 }
@@ -681,33 +762,54 @@ function providerListNodes({ providers, hiddenIds, chipProvider, tz, showHidden 
   const hiddenProviders = providers.filter(provider => hiddenIds.includes(provider.id))
   // Hidden providers keep their normal place (dimmed) while the toggle is on.
   const listed = showHidden ? providers : visible
-  const tracked = listed.filter(isTracked)
-  const untracked = listed.filter(provider => !isTracked(provider))
   const isHiddenId = provider => hiddenIds.includes(provider.id)
+  const onSurface = surface => listed.filter(provider => surfaceOf(provider) === surface)
+  // Quota and attention cards share one grid: a failing provider keeps its slot
+  // instead of dropping out of the page (SPEC S2).
+  const grid = [...onSurface('quota'), ...onSurface('attention')]
+  const balance = onSurface('balance')
+  const none = onSurface('none')
+  const sectionHeading = label =>
+    jsx('div', {
+      className: 'mb-2 text-[0.6875rem] font-semibold uppercase tracking-wider text-(--ui-text-quaternary)',
+      children: label
+    })
   return [
-    tracked.length
+    grid.length
       ? jsx('div', {
           className: 'grid gap-3',
           style: { gridTemplateColumns: 'repeat(auto-fill, minmax(min(340px, 100%), 1fr))' },
-          children: tracked.map(provider =>
-            jsx(ProviderCard, {
+          children: grid.map(provider => {
+            const isHidden = isHiddenId(provider)
+            if (surfaceOf(provider) === 'attention') {
+              return jsx(AttentionCard, { provider, isHidden, tz }, provider.id)
+            }
+            return jsx(ProviderCard, {
               provider,
-              isHidden: isHiddenId(provider),
-              pinned: !isHiddenId(provider) && chipProvider === provider.id,
+              isHidden,
+              pinned: !isHidden && chipProvider === provider.id,
               tz
             }, provider.id)
-          )
+          })
         }, 'tracked')
       : null,
-    untracked.length
+    balance.length
       ? jsxs('div', {
           className: 'flex flex-col',
           children: [
-            jsx('div', {
-              className: 'mb-2 text-[0.6875rem] font-semibold uppercase tracking-wider text-(--ui-text-quaternary)',
-              children: 'No live quota'
-            }),
-            untracked.map(provider =>
+            sectionHeading('Balance'),
+            balance.map(provider =>
+              jsx(BalanceRow, { provider, isHidden: isHiddenId(provider) }, provider.id)
+            )
+          ]
+        }, 'balance')
+      : null,
+    none.length
+      ? jsxs('div', {
+          className: 'flex flex-col',
+          children: [
+            sectionHeading('No live quota'),
+            none.map(provider =>
               jsx(NoQuotaRow, { provider, isHidden: isHiddenId(provider) }, provider.id)
             )
           ]
