@@ -1,6 +1,6 @@
 # Add quota-deck to the plugin catalog
 
-Adds one file, `plugin-catalog/quota-deck.yaml`, pinned to the `v1.0.0` release commit of
+Adds one file, `plugin-catalog/quota-deck.yaml`, pinned to the `v1.2.0` release commit of
 https://github.com/trpamuk/hermes-quota-deck.
 
 ## What the plugin does
@@ -8,9 +8,9 @@ https://github.com/trpamuk/hermes-quota-deck.
 Shows **live subscription-quota windows** for every AI provider Hermes can route to — including
 Codex, Claude, Claude Code subscription, Copilot, OpenCode Go/Zen, Z.AI, Kimi, MiniMax, Nous,
 OpenRouter, DeepSeek, **Mistral Vibe (CLI)**, **Mistral API**, and **Antigravity ACP** — as a
-desktop page (sidebar → *Quota Deck*) with an **All profiles** multi-pane view and a status-bar
-chip. Providers with no quota API get an explicit reason, never a fabricated bar. Quota windows
-only: no token counting or cost estimates.
+page (sidebar → *Quota Deck*) that opens on an **All profiles** multi-pane view, with a
+per-profile picker. Providers with no quota API get an explicit reason, never a fabricated bar.
+Quota windows only: no token counting or cost estimates.
 
 ## Disclosure
 
@@ -32,7 +32,7 @@ only: no token counting or cost estimates.
   `plugins/antigravity-acp-provider/launch_config.json` (when enabled), and read-only `state.db`
   (recently active providers).
 - Stores: an in-memory 60 s cache with per-profile singleflight coalescing and three plugin-scoped
-  UI preferences (`hidden-providers-v1`, `selected-profile-v1`, `chip-provider-v1`).
+  UI preferences (`hidden-providers-v1`, `selected-profile-v1`, `view-mode-v1`).
 - Coexistence: uses its own plugin id (`quota-deck`), route (`/quota-deck`), and `queryKey[0]`
   (`'quota-deck'`) so it can be installed alongside `quota-watch` without QueryClient cache
   collisions.
@@ -45,7 +45,7 @@ PR #6) or commits since 2026-12-18 (30+ days at submission time). **Quota Deck**
 base with substantial new capabilities and tests:
 
 - **All profiles** multi-pane view on one page (never summing/averaging across profiles, per-pane
-  fault isolation, status-bar chip stays bound to the last single profile);
+  fault isolation, and the default view: the page opens on it);
 - **Mistral Vibe (CLI) + Mistral API** separated monthly budget probes (`vibe_budget` vs
   `api_budget`, never cross-falling back to payload-level `merged`, clamping bars at 100% while
   still reporting real overage percentages);
@@ -54,13 +54,13 @@ base with substantial new capabilities and tests:
 - **Per-profile singleflight** coalescing in the backend so concurrent refreshes never spawn
   duplicate CLI/HTTP probes;
 - **Side-by-side cache isolation** (`queryKey: [ID, ...]`) verified by unit tests;
-- Automated CI covering 32 Node rendering/isolation tests + 58 Python backend unit tests (surfaces,
+- Automated CI covering 22 Node rendering/isolation tests + 58 Python backend unit tests (surfaces,
   plan cache, the 403 profile gate and the state.db activity read included).
 
 ## Checklist
 
 - [x] Owner-submitted (`trpamuk` owns the repository)
-- [ ] Public repository, released (tag `v1.0.0`), full 40-hex SHA pinned
+- [ ] Public repository, released (tag `v1.2.0`), full 40-hex SHA pinned
 - [x] Capabilities: none (no tools, hooks or middleware), `requires_env: []`
 - [x] `hermes plugins validate` passes
 - [ ] `python3 scripts/validate_plugin_catalog.py plugin-catalog/quota-deck.yaml` passes

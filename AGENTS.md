@@ -4,9 +4,9 @@
 
 Quota Deck is a Hermes plugin (derived from `OrioQuezac/hermes-quota-watch` and
 `lvabarajithan/hermes-ai-usage-tracker`, MIT) that shows live subscription-quota windows for every
-AI provider Hermes can route to: a desktop page with an **All profiles** view, a status-bar chip,
-and a per-profile picker. Quota windows only — no token counting, no cost estimates. Credentials
-are resolved in-process and never serialized.
+AI provider Hermes can route to: a page that opens on an **All profiles** view, and a per-profile
+picker. Quota windows only — no token counting, no cost estimates. Credentials are resolved in-process
+and never serialized.
 
 ## Layout
 
@@ -15,7 +15,7 @@ are resolved in-process and never serialized.
 - `dashboard/manifest.json` + `dashboard/plugin_api.py` — FastAPI backend mounted at
   `/api/plugins/quota-deck/{usage,profiles,health}`; all provider probes and per-profile
   singleflight live here.
-- `desktop/plugin.js` — desktop half (page, sidebar entry, chip), plain ESM loaded uncompiled:
+- `desktop/plugin.js` — desktop half (page, sidebar entry), plain ESM loaded uncompiled:
   `jsx()` calls, imports only from `@hermes/plugin-sdk`, `react`, `react/jsx-runtime`.
   Hermes copies it to `desktop-plugins/<id>/`.
 - `desktop/plugin.test.mjs` — node rendering & cache-isolation tests against SDK/React stubs.

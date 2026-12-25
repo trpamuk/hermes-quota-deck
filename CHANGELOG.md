@@ -7,6 +7,31 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.2.0] - 2026-12-25
+
+Narrowing release: the page keeps only what it is actually used for.
+
+### Removed
+
+- **Status-bar chip (and the per-card pin that fed it).** The chip in the desktop/webapp status
+  bar is no longer registered, the pin button and its "Show in the status bar" tooltip are gone,
+  and the `chip-provider-v1` preference is no longer read or written. Hiding a provider (`✕`)
+  stays. The page itself is the only surface now, in the desktop app and in the webapp alike.
+- **`firstWindowOf` / `worstRemaining`** helpers existed only to serve the chip and went with it.
+
+### Changed
+
+- **The page opens on All profiles.** A fresh session stacks every enabled profile with no click;
+  a deliberate single-profile choice is remembered in the new `view-mode-v1` preference, and the
+  All view still closes automatically when fewer than two profiles have the plugin enabled.
+
+### Tests
+
+- `node --experimental-vm-modules --test desktop/plugin.test.mjs` → **22 tests** (32 before this
+  release: the retired chip suite left with the chip, and two tests were added for the new default
+  view and for the absence of any status-bar registration).
+- `python3 -m unittest discover -s tests` → **58 tests**, unchanged.
+
 ## [1.1.0] - 2026-12-24
 
 Correctness release: the hero stops masking a drained pool, a failing provider stops

@@ -15,7 +15,6 @@ import {
   EmptyState,
   ErrorState,
   ROUTES_AREA,
-  STATUSBAR_AREAS,
   SIDEBAR_NAV_AREA,
   ScrollArea,
   Select,
@@ -25,7 +24,6 @@ import {
   SelectValue,
   Skeleton,
   atom,
-  cn,
   haptic,
   host,
   useQuery,
@@ -37,7 +35,6 @@ import { useEffect, useState } from 'react'
 const ID = 'quota-deck'
 const ROUTE = '/quota-deck'
 const REFRESH_PAGE_MS = 120_000
-const REFRESH_CHIP_MS = 300_000
 
 let rest = null
 let storage = null
@@ -53,36 +50,24 @@ let activeUsageReads = 0
 const queuedUsageReads = []
 const inflightUsage = new Map()
 
-// Providers the user has hidden — plugin-scoped, shared by page and chip.
+// Providers the user has hidden — plugin-scoped.
 const HIDDEN_KEY = 'hidden-providers-v1'
 const $hidden = atom([])
 
-// Selected profile — plugin-scoped, shared by page and chip. Empty means
-// "whatever this backend runs as".
+// Selected profile — plugin-scoped. Empty means "whatever this backend runs as".
 const PROFILE_KEY = 'selected-profile-v1'
 const $profile = atom('')
 
-// "All profiles" view. In-memory only: a fresh session always starts on the
-// single-profile view. The picker value is a sentinel that cannot be a profile.
+// "All profiles" view — the default on a fresh session: every enabled profile is
+// stacked on one page. useProfileSelection falls back to the single view when
+// fewer than two profiles have the plugin enabled. The picker value is a
+// sentinel that cannot be a profile name.
 const ALL_PROFILES = '__all__'
-const $allProfiles = atom(false)
+const $allProfiles = atom(true)
 
-// Which provider the status-bar chip watches. Empty = AUTO: the worst remaining
-// window across every visible provider (the historical default). A provider id
-// pins the chip to that provider's first window with a numeric value, which is
-// the session window for Claude and Codex (backend order); the page writes it.
-const CHIP_KEY = 'chip-provider-v1'
-const $chipProvider = atom('')
-
-function selectChipProvider(id) {
-  const value = String(id || '')
-  $chipProvider.set(value)
-  try {
-    storage?.set(CHIP_KEY, value)
-  } catch {
-    /* in-memory selection still works for this session */
-  }
-}
+// Which view the picker was left on, so a deliberate single-profile choice
+// survives a restart. Unset (first run) means All profiles.
+const VIEW_KEY = 'view-mode-v1'
 
 function persistHidden(ids) {
   $hidden.set(ids)
@@ -117,11 +102,17 @@ function selectProfile(name) {
 }
 
 function selectAllProfiles(on) {
-  $allProfiles.set(Boolean(on))
+  const value = Boolean(on)
+  $allProfiles.set(value)
+  try {
+    storage?.set(VIEW_KEY, value ? ALL_PROFILES : 'single')
+  } catch {
+    /* in-memory selection still works for this session */
+  }
 }
 
 // Picker selection: "All profiles" only flips the view; the last single profile
-// ($profile) stays untouched so the status-bar chip keeps following it.
+// ($profile) stays stored so switching back to it is one click.
 function selectFromPicker(value) {
   if (value === ALL_PROFILES) {
     selectAllProfiles(true)
@@ -133,7 +124,7 @@ function selectFromPicker(value) {
 
 function profileQueryFor(row, selected) {
   // The server profile follows the same `/usage` vs `/usage?profile=<name>` key
-  // its single view / chip already uses, so the shared query is not duplicated.
+  // its single view already uses, so the shared query is not duplicated.
   return row?.is_server && !selected ? '' : String(row?.name || '')
 }
 
@@ -246,8 +237,8 @@ function profileLabel(row) {
 /**
  * The provider's BINDING window: the one with the lowest `remaining_percent`
  * (ties keep the earlier window in payload order), or null when it reports no
- * numeric window. This single helper drives the card hero, its label suffix and
- * the status-bar chip — windows are never summed or averaged (SPEC S1).
+ * numeric window. This single helper drives the card hero and its label suffix —
+ * windows are never summed or averaged (SPEC S1).
  */
 function bindingWindowOf(provider) {
   let worst = null
@@ -262,33 +253,6 @@ function bindingWindowOf(provider) {
         reset_at: window.reset_at || null
       }
     }
-  }
-  return worst
-}
-
-/** One provider's first numeric window (backend order = session window first). */
-function firstWindowOf(provider) {
-  for (const window of provider?.quota?.windows || []) {
-    const remaining = window.remaining_percent
-    if (remaining === null || remaining === undefined) continue
-    return {
-      remaining,
-      provider: provider.label,
-      window: window.label,
-      reset_at: window.reset_at || null
-    }
-  }
-  return null
-}
-
-/** AUTO pick: the tightest BINDING window across every provider that isn't hidden. */
-function worstRemaining(payload, hiddenIds) {
-  const hidden = hiddenIds || []
-  let worst = null
-  for (const provider of payload?.providers || []) {
-    if (hidden.includes(provider.id)) continue
-    const candidate = bindingWindowOf(provider)
-    if (candidate && (worst === null || candidate.remaining < worst.remaining)) worst = candidate
   }
   return worst
 }
@@ -329,9 +293,12 @@ function useProfileSelection() {
     if (invalid) selectProfile('')
   }, [invalid])
   // The All view needs at least two enabled profiles; with fewer, fall back to
-  // the normal single-profile view (and never query anything disabled).
+  // the normal single-profile view (and never query anything disabled). This
+  // fallback is silent on purpose: the stored view preference is left alone, so
+  // enabling a second profile later restores the All default instead of a
+  // "single" that only ever existed because there was nothing to stack.
   useEffect(() => {
-    if (allRequested && rows && enabled.length < 2) selectAllProfiles(false)
+    if (allRequested && rows && enabled.length < 2) $allProfiles.set(false)
   }, [allRequested, rows, enabled.length])
   const allActive = Boolean(allRequested && enabled.length >= 2)
   return { selected: invalid ? '' : stored, enabled, server, allActive }
@@ -462,18 +429,6 @@ const ACTION_CLASS =
 const ACTION_CLASS_HIDDEN = 'flex shrink-0 items-center gap-0.5'
 const DIM_STYLE = { opacity: 0.6 }
 
-/** Real pushpin (the app's `pin` Codicon is swapped for a map marker). */
-function PinIcon() {
-  return jsx('svg', {
-    width: 14,
-    height: 14,
-    viewBox: '0 0 16 16',
-    fill: 'currentColor',
-    'aria-hidden': true,
-    children: jsx('path', { d: 'M9.8 1.5 14.5 6.2l-1.1 1.1-.9-.3-2.4 2.4.3 2.9-1.1 1.1L6.7 10.8 3 14.5l-1-.1L1.9 13l3.7-3.7L3 6.7l1.1-1.1 2.9.3 2.4-2.4-.3-.9z' })
-  })
-}
-
 const ICON_BUTTON_CLASS =
   'grid size-6 place-items-center rounded-[5px] text-(--ui-text-tertiary) hover:bg-(--ui-bg-tertiary) hover:text-(--ui-text-primary) focus-visible:opacity-100'
 
@@ -551,10 +506,10 @@ function QuotaWindow({ window, tz }) {
   })
 }
 
-function ProviderCard({ provider, isHidden, pinned, tz }) {
+function ProviderCard({ provider, isHidden, tz }) {
   const windows = provider.quota?.windows || []
   const details = provider.quota?.details || []
-  // The big number, its label suffix and the chip all read the binding (worst) window.
+  // The big number and its label suffix read the binding (worst) window.
   const hero = bindingWindowOf(provider)
   const plan = provider.quota?.plan
 
@@ -569,20 +524,9 @@ function ProviderCard({ provider, isHidden, pinned, tz }) {
           jsx('span', { className: 'text-[0.8125rem] font-semibold', style: isHidden ? DIM_STYLE : undefined, children: provider.label }),
           plan ? jsx('span', { className: 'text-[0.6875rem] text-(--ui-text-tertiary)', style: isHidden ? DIM_STYLE : undefined, children: plan }) : null,
           jsx('span', { className: 'flex-1' }),
-          jsxs('span', {
+          jsx('span', {
             className: isHidden ? ACTION_CLASS_HIDDEN : ACTION_CLASS,
-            children: [
-              isHidden
-                ? null
-                : jsx(IconButton, {
-                    title: pinned ? 'Shown in the status bar — click for Auto' : 'Show in the status bar',
-                    label: pinned ? `Stop pinning ${provider.label} to the status bar` : `Show ${provider.label} in the status bar`,
-                    glyph: jsx(PinIcon, {}),
-                    active: pinned,
-                    onClick: () => selectChipProvider(pinned ? '' : provider.id)
-                  }, 'pin'),
-              jsx(HideButton, { provider, isHidden }, 'hide')
-            ]
+            children: jsx(HideButton, { provider, isHidden }, 'hide')
           })
         ]
       }),
@@ -757,7 +701,7 @@ function PageHeader({ profiles, profile, setProfile, isFetching, onRefresh, stat
   })
 }
 
-function providerListNodes({ providers, hiddenIds, chipProvider, tz, showHidden }) {
+function providerListNodes({ providers, hiddenIds, tz, showHidden }) {
   const visible = providers.filter(provider => !hiddenIds.includes(provider.id))
   const hiddenProviders = providers.filter(provider => hiddenIds.includes(provider.id))
   // Hidden providers keep their normal place (dimmed) while the toggle is on.
@@ -784,12 +728,7 @@ function providerListNodes({ providers, hiddenIds, chipProvider, tz, showHidden 
             if (surfaceOf(provider) === 'attention') {
               return jsx(AttentionCard, { provider, isHidden, tz }, provider.id)
             }
-            return jsx(ProviderCard, {
-              provider,
-              isHidden,
-              pinned: !isHidden && chipProvider === provider.id,
-              tz
-            }, provider.id)
+            return jsx(ProviderCard, { provider, isHidden, tz }, provider.id)
           })
         }, 'tracked')
       : null,
@@ -826,7 +765,7 @@ function providerListNodes({ providers, hiddenIds, chipProvider, tz, showHidden 
   ].filter(Boolean)
 }
 
-function SingleUsagePage({ selected, profiles, server, hiddenIds, showHidden, setShowHidden, chipProvider }) {
+function SingleUsagePage({ selected, profiles, server, hiddenIds, showHidden, setShowHidden }) {
   const queryProfile = selected
   const { data, error, isFetching, refetch } = useUsage(queryProfile, REFRESH_PAGE_MS)
   const tz = data?.timezone || ''
@@ -917,17 +856,17 @@ function SingleUsagePage({ selected, profiles, server, hiddenIds, showHidden, se
               className: 'text-[0.6875rem] text-(--ui-text-quaternary)',
               children: 'This backend is running an older copy of the plugin (no per-profile data), so the profile picker is hidden — quit and relaunch the Hermes desktop app to load the current backend.'
             }),
-        ...providerListNodes({ providers, hiddenIds, chipProvider, tz, showHidden }),
+        ...providerListNodes({ providers, hiddenIds, tz, showHidden }),
         jsx('div', {
           className: 'text-[0.6875rem] text-(--ui-text-quaternary)',
-          children: 'Pin a card to choose the status-bar provider; ✕ hides a provider.'
+          children: '✕ hides a provider.'
         })
       ]
     })
   })
 }
 
-function ProfileUsagePane({ row, selected, hiddenIds, showHidden, chipProvider, refetchers }) {
+function ProfileUsagePane({ row, selected, hiddenIds, showHidden, refetchers }) {
   const queryProfile = profileQueryFor(row, selected)
   const { data, error, isFetching, refetch } = useUsage(queryProfile, REFRESH_PAGE_MS)
   useEffect(() => {
@@ -972,7 +911,7 @@ function ProfileUsagePane({ row, selected, hiddenIds, showHidden, chipProvider, 
         children: `Showing the last good response for ${row.name} — refresh failed.`
       }, 'stale'))
     }
-    body.push(...providerListNodes({ providers: allProviders, hiddenIds, chipProvider, tz, showHidden }))
+    body.push(...providerListNodes({ providers: allProviders, hiddenIds, tz, showHidden }))
   }
 
   return jsxs('section', {
@@ -990,7 +929,7 @@ function ProfileUsagePane({ row, selected, hiddenIds, showHidden, chipProvider, 
   })
 }
 
-function AllProfilesPage({ profiles, server, selected, hiddenIds, showHidden, setShowHidden, chipProvider }) {
+function AllProfilesPage({ profiles, selected, hiddenIds, showHidden, setShowHidden }) {
   const refetchers = new Map()
   const refreshAll = () => {
     for (const row of profiles) markUsageRefresh(usageKey(profileQueryFor(row, selected)))
@@ -1007,7 +946,6 @@ function AllProfilesPage({ profiles, server, selected, hiddenIds, showHidden, se
     setShowHidden,
     status: `All profiles · ${profiles.length} profiles`
   })
-  const lastSingle = selected || server?.name || ''
   return jsxs(ScrollArea, {
     className: 'h-full',
     children: jsxs('div', {
@@ -1020,13 +958,12 @@ function AllProfilesPage({ profiles, server, selected, hiddenIds, showHidden, se
             selected,
             hiddenIds,
             showHidden,
-            chipProvider,
             refetchers
           }, row.name)
         ),
         jsx('div', {
           className: 'text-[0.6875rem] text-(--ui-text-quaternary)',
-          children: `Pin a card to choose the status-bar provider; ✕ hides a provider.${lastSingle ? ` Status bar follows ${lastSingle}.` : ''}`
+          children: '✕ hides a provider.'
         })
       ]
     })
@@ -1037,17 +974,14 @@ function UsagePage() {
   const [showHidden, setShowHidden] = useState(false)
   const hiddenIds = useValue($hidden)
   const { selected, enabled: profiles, server, allActive } = useProfileSelection()
-  const chipProvider = useValue($chipProvider)
 
   if (allActive) {
     return jsx(AllProfilesPage, {
       profiles,
-      server,
       selected,
       hiddenIds,
       showHidden,
-      setShowHidden,
-      chipProvider
+      setShowHidden
     })
   }
   return jsx(SingleUsagePage, {
@@ -1056,62 +990,7 @@ function UsagePage() {
     server,
     hiddenIds,
     showHidden,
-    setShowHidden,
-    chipProvider
-  })
-}
-
-function UsageChip() {
-  const hiddenIds = useValue($hidden)
-  const { selected } = useProfileSelection()
-  const pinnedId = useValue($chipProvider)
-  // The chip always follows the last single profile ($profile); selecting the
-  // All view leaves it on that profile instead of aggregating everything.
-  const queryProfile = selected
-  const { data, error } = useUsage(queryProfile, REFRESH_CHIP_MS)
-
-  // A pin only wins while it resolves to a visible provider with a numeric
-  // window; hidden, absent for this profile, or quota-less falls back to AUTO
-  // instead of blanking the chip.
-  const visible = (data?.providers || []).filter(provider => !(hiddenIds || []).includes(provider.id))
-  const pinned = pinnedId ? visible.find(provider => provider.id === pinnedId) : null
-  const pinnedWindow = pinned ? firstWindowOf(pinned) : null
-  const shown = pinnedWindow || worstRemaining(data, hiddenIds)
-  // React Query retains the last successful data after a failed refetch. Keep
-  // that value useful, but do not present it as a current quota reading.
-  const tone = toneFor(!error && shown ? shown.remaining : null)
-  const quotaDetail = shown
-    ? [shown.provider, shown.window ? `${shown.window} window` : null, resetLabel(shown.reset_at, data?.timezone)]
-        .filter(Boolean)
-        .join(' · ')
-    : 'Quota Deck'
-  const detail = error
-    ? `${quotaDetail} · ${shown ? 'stale' : 'unavailable'} — refresh failed`
-    : quotaDetail
-  const label = shown
-    ? `${pct(shown.remaining)} · ${shown.provider}${error ? ' (stale)' : ''}`
-    : error ? 'Quota Deck unavailable' : data ? 'Quota Deck' : 'Quota Deck…'
-
-  return jsx('button', {
-    type: 'button',
-    title: `${detail}${pinnedWindow ? ' (pinned on the Quota Deck page)' : ''}`,
-    'aria-label': `Quota Deck: ${detail}`,
-    className: 'px-1.5 text-[0.6875rem] text-(--ui-text-tertiary) hover:text-(--ui-text-secondary)',
-    onClick: () => {
-      haptic('tap')
-      host.navigate(ROUTE)
-    },
-    children: jsxs('span', {
-      className: 'inline-flex items-center gap-1.5',
-      children: [
-        jsx('span', {
-          'aria-hidden': true,
-          className: 'inline-block size-1.5 rounded-full',
-          style: { background: error || !shown ? 'var(--ui-text-quaternary)' : TONE_COLOR[tone] }
-        }),
-        jsx('span', { children: label })
-      ]
-    })
+    setShowHidden
   })
 }
 
@@ -1128,10 +1007,11 @@ export default {
       /* a malformed stored list must not block the plugin from loading */
     }
     try {
-      const savedChip = storage?.get(CHIP_KEY, '')
-      if (typeof savedChip === 'string') $chipProvider.set(savedChip)
+      // First run opens on All profiles; only an explicit single-profile choice
+      // is remembered.
+      if (storage?.get(VIEW_KEY, ALL_PROFILES) === 'single') $allProfiles.set(false)
     } catch {
-      /* fall through to AUTO */
+      /* fall through to the All profiles default */
     }
     try {
       const savedProfile = storage?.get(PROFILE_KEY, '')
@@ -1157,13 +1037,6 @@ export default {
       id: 'nav',
       area: SIDEBAR_NAV_AREA,
       data: { path: ROUTE, label: 'Quota Deck', codicon: 'graph' }
-    })
-
-    ctx.register({
-      id: 'chip',
-      area: STATUSBAR_AREAS.right,
-      order: 125,
-      render: () => jsx(UsageChip, {})
     })
   }
 }

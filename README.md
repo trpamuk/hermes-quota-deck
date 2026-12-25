@@ -3,8 +3,8 @@
 *Live multi-profile subscription-quota deck for every AI provider Hermes can route to.*
 
 Quota Deck is a Hermes plugin that shows the live **subscription quota** of every AI provider
-Hermes can route to: a desktop page (sidebar → *Quota Deck*), an **All profiles** multi-pane view,
-a status-bar chip, and a per-profile picker.
+Hermes can route to: a page (sidebar → *Quota Deck*) that opens on an **All profiles** multi-pane
+view, with a per-profile picker to drill into one profile.
 
 - **Page.** One header line (`<profile> · N tracked · updated HH:MM`, in the profile's timezone)
   with the Hidden toggle, profile picker (including **All profiles**), and Refresh. Each provider
@@ -23,10 +23,12 @@ a status-bar chip, and a per-profile picker.
   `surface` (`quota` | `attention` | `balance` | `none`); against an older backend without the
   field, the page falls back to deriving it from the payload.
 - **Colours** follow the remaining percentage as displayed: **0% red, 1–30% orange, above 30%
-  green**, on percentages, bars, and the status-bar chip dot.
-- **Status-bar chip.** AUTO (default) tracks the worst remaining window across visible providers;
-  **pin** any card to lock the chip onto that provider's first window (e.g. session / 5h window).
-  A retained percentage after a failed refresh shows a neutral dot and *(stale)*.
+  green**, on percentages and bars.
+- **Default view.** The page opens on **All profiles**; picking a single profile is remembered for
+  the next session. The All view closes by itself when fewer than two profiles have the plugin
+  enabled, because there is nothing to stack.
+- **No status-bar chip.** An earlier release also put a quota chip in the status bar; it has been
+  removed, so the page is the only surface (desktop app and webapp alike).
 
 Scope is deliberately narrow: **quota windows only** — provider, plan, window name, % remaining,
 reset countdown. No token counting, no cost estimates, no period filters.
@@ -49,10 +51,9 @@ and the original [lvabarajithan/hermes-ai-usage-tracker](https://github.com/lvab
 - **Three surfaces, no silent drops** — one server-computed `surface` per provider (`quota`,
   `attention`, `balance`, `none`), so a failing provider shouts in the grid instead of vanishing
   into the no-quota list, and a real balance gets a row without a fabricated bar.
-- **Worst-window hero and chip** — the card hero, its label suffix and the **AUTO** status-bar chip
-  read the window with the lowest remaining percent, so a drained pool is visible even when another
-  window on the same account is full. A **pinned** chip stays on that provider's first window
-  (session / 5h), as documented above. Percentages are never summed or averaged.
+- **Worst-window hero** — the card hero and its label suffix read the window with the lowest
+  remaining percent, so a drained pool is visible even when another window on the same account is
+  full. Percentages are never summed or averaged.
 - **Per-profile singleflight** — concurrent `/usage` refreshes for the same profile share a single
   backend probe instead of spawning duplicate HTTP/CLI calls.
 - **30-minute Mistral plan cache** — `plan_name` from `/billing/subscription` is cached in memory
@@ -98,7 +99,7 @@ The package has two halves, each enabled in its own place:
 - **Python half (backend routes)** — enabled through `plugins.enabled` (`--enable` above does it).
   Restart the gateway (or activate the plugin via the dashboard API) so backend routes mount at
   `/api/plugins/quota-deck/`.
-- **Desktop half (page, nav entry, chip)** — enable **Quota Deck** in **Hermes Market → Plugins**
+- **Desktop half (page, nav entry)** — enable **Quota Deck** in **Hermes Market → Plugins**
   (or **Capabilities → Plugins**). Works in both the native **Desktop app** and **Webapp**
   (`hermes webapp`).
 
@@ -119,8 +120,8 @@ backend.
 - **Single profile:** probes the selected profile with its own `HERMES_HOME` and secret scope
   bound (`bind_profile_scope`), using that profile's configured timezone.
 - **All profiles:** stacks every enabled profile on one page, each in its own section. Percentages
-  are never summed or averaged across profiles. A failure in one profile only affects its own pane,
-  and the status-bar chip stays bound to the last single profile selected.
+  are never summed or averaged across profiles, and a failure in one profile only affects its own
+  pane. This is the default view; picking a single profile is remembered.
 - **Local machine only:** profiles on remote gateways cannot be read across the local plugin REST
   boundary.
 
@@ -128,7 +129,7 @@ backend.
 
 - **Read-only:** nothing is written except an in-memory 60 s per-profile cache, a 30-minute
   in-memory Mistral plan cache (profile+provider), and three plugin-scoped UI preferences
-  (`hidden-providers-v1`, `selected-profile-v1`, `chip-provider-v1`).
+  (`hidden-providers-v1`, `selected-profile-v1`, `view-mode-v1`).
 - **In-process credentials:** secrets are resolved through Hermes' scoped APIs (`get_secret` /
   Hermes resolvers) and never serialized to the UI. Wire errors expose only class name / HTTP
   status — never exception text or subprocess stderr.
@@ -151,7 +152,7 @@ quota-deck/
 │   ├── manifest.json        # { "name": "quota-deck", "api": "plugin_api.py" }
 │   └── plugin_api.py        # FastAPI router → /api/plugins/quota-deck/{usage,profiles,health}
 ├── desktop/
-│   ├── plugin.js            # uncompiled ESM desktop half (page, nav, chip)
+│   ├── plugin.js            # uncompiled ESM desktop half (page, nav)
 │   └── plugin.test.mjs      # Node rendering + QueryClient cache-isolation tests
 ├── tests/                   # Python backend unit tests (fake payloads only)
 └── catalog/                 # Hermes Market catalog submission templates

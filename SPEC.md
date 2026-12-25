@@ -1,5 +1,9 @@
 # SPEC — Quota Deck v1.1 (correctness & clarity)
 
+> **Status after `1.2.0`:** S1–S6 all shipped in `1.1.0`. `1.2.0` retired the status-bar chip and
+> the per-card **pin** that fed it, and made **All profiles** the default view (see `CHANGELOG.md`).
+> Everything else below — the worst-window hero above all — still describes the shipped behaviour.
+
 The normative contract for v1.1. An implementation must match it exactly; the tests measure it.
 No new dependencies, no `npm install`, no token counting / cost estimates, never fabricate a bar.
 
