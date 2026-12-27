@@ -422,5 +422,46 @@ class ProviderLabelCoverage(unittest.TestCase):
                          "No public subscription-quota API for this provider.")
 
 
+class CopilotTokenFallback(unittest.TestCase):
+    """Hermes v1.1.1 deleted ``hermes_cli.copilot_auth`` (Copilot became a plugin)."""
+
+    def _fake_agent(self, secret):
+        agent_pkg = types.ModuleType("agent")
+        agent_pkg.__path__ = []
+        scope = types.ModuleType("agent.secret_scope")
+        scope.get_secret = lambda name: secret.get(name)
+        return {"agent": agent_pkg, "agent.secret_scope": scope}
+
+    def test_the_removed_core_module_falls_back_to_the_profile_secret(self):
+        modules = self._fake_agent({"COPILOT_GITHUB_TOKEN": "tok-from-profile"})
+        modules["hermes_cli.copilot_auth"] = None  # a None entry makes the import raise ImportError
+        with mock.patch.dict(sys.modules, modules):
+            token, source = API._copilot_token()
+        self.assertEqual(token, "tok-from-profile")
+        self.assertEqual(source, "secret:COPILOT_GITHUB_TOKEN")
+
+    def test_gh_token_is_the_second_fallback(self):
+        modules = self._fake_agent({"GH_TOKEN": "tok-gh"})
+        modules["hermes_cli.copilot_auth"] = None
+        with mock.patch.dict(sys.modules, modules):
+            token, source = API._copilot_token()
+        self.assertEqual((token, source), ("tok-gh", "secret:GH_TOKEN"))
+
+    def test_no_core_module_and_no_secret_is_a_reason_not_a_crash(self):
+        modules = self._fake_agent({})
+        modules["hermes_cli.copilot_auth"] = None
+        with mock.patch.dict(sys.modules, modules):
+            with self.assertRaises(RuntimeError):
+                API._copilot_token()
+        # ...and the probe turns that into a reason instead of an exception on the wire.
+        modules = self._fake_agent({})
+        modules["hermes_cli.copilot_auth"] = None
+        with mock.patch.dict(sys.modules, modules):
+            out = API._probe_copilot()
+        self.assertFalse(out["available"])
+        self.assertTrue(out["probe_error"])
+        self.assertIn("RuntimeError", out["unavailable_reason"])
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

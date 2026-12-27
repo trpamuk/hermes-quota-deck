@@ -198,11 +198,45 @@ def _nous_portal_account_info(force_fresh: bool = True):
     return get_nous_portal_account_info(force_fresh=force_fresh)
 
 
-def _copilot_token():
-    """GitHub Copilot token — needs a public ``resolve_copilot_token`` on the plugin API."""
-    from hermes_cli.copilot_auth import resolve_copilot_token  # noqa: PLC0415
+def _copilot_token_from_secrets():
+    """The profile's own Copilot token, read through the bound secret scope.
 
-    return resolve_copilot_token()
+    Hermes v1.1.1 moved GitHub Copilot out of core into a separate
+    ``github-copilot`` plugin, so the core resolver can simply be absent. The
+    token is the same one the resolver returned: ``COPILOT_GITHUB_TOKEN``, with
+    the ``GH_TOKEN`` / ``GITHUB_TOKEN`` fallbacks the old resolver also tried.
+    """
+    try:
+        from agent.secret_scope import get_secret  # noqa: PLC0415
+    except Exception:  # noqa: BLE001 - no secret scope (tests, bare installs) is a normal state
+        return None
+    for name in ("COPILOT_GITHUB_TOKEN", "GH_TOKEN", "GITHUB_TOKEN"):
+        try:
+            value = get_secret(name)
+        except Exception:  # noqa: BLE001 - an unbound scope fails closed per name
+            continue
+        if value:
+            return str(value), f"secret:{name}"
+    return None
+
+
+def _copilot_token():
+    """GitHub Copilot token — needs a public ``resolve_copilot_token`` on the plugin API.
+
+    Falls back to the profile's own secret when core no longer ships
+    ``hermes_cli.copilot_auth`` (deleted in Hermes v1.1.1, where Copilot became
+    the separate ``github-copilot`` plugin).
+    """
+    try:
+        from hermes_cli.copilot_auth import resolve_copilot_token  # noqa: PLC0415
+    except Exception:  # noqa: BLE001 - module removed upstream; the secret path still works
+        resolve_copilot_token = None
+    if resolve_copilot_token is not None:
+        return resolve_copilot_token()
+    found = _copilot_token_from_secrets()
+    if found is None:
+        raise RuntimeError("no Copilot token in this profile")
+    return found
 
 
 def _core_timezone_name() -> str:

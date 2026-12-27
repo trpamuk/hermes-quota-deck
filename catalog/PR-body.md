@@ -1,6 +1,6 @@
 # Add quota-deck to the plugin catalog
 
-Adds one file, `plugin-catalog/quota-deck.yaml`, pinned to the `v1.2.0` release commit of
+Adds one file, `plugin-catalog/quota-deck.yaml`, pinned to the `v1.2.1` release commit of
 https://github.com/trpamuk/hermes-quota-deck.
 
 ## What the plugin does
@@ -54,13 +54,13 @@ base with substantial new capabilities and tests:
 - **Per-profile singleflight** coalescing in the backend so concurrent refreshes never spawn
   duplicate CLI/HTTP probes;
 - **Side-by-side cache isolation** (`queryKey: [ID, ...]`) verified by unit tests;
-- Automated CI covering 22 Node rendering/isolation tests + 58 Python backend unit tests (surfaces,
-  plan cache, the 403 profile gate and the state.db activity read included).
+- Automated CI covering 22 Node rendering/isolation tests + 61 Python backend unit tests (surfaces,
+  plan cache, the 403 profile gate, the state.db activity read and the Copilot token fallback).
 
 ## Checklist
 
 - [x] Owner-submitted (`trpamuk` owns the repository)
-- [ ] Public repository, released (tag `v1.2.0`), full 40-hex SHA pinned
+- [ ] Public repository, released (tag `v1.2.1`), full 40-hex SHA pinned
 - [x] Capabilities: none (no tools, hooks or middleware), `requires_env: []`
 - [x] `hermes plugins validate` passes
 - [ ] `python3 scripts/validate_plugin_catalog.py plugin-catalog/quota-deck.yaml` passes

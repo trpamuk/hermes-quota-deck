@@ -7,6 +7,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.2.1] - 2026-12-27
+
+Compatibility fix for Hermes v1.1.1.
+
+### Fixed
+
+- **GitHub Copilot probe no longer breaks when core drops `hermes_cli.copilot_auth`.** Hermes v1.1.1
+  moved Copilot out of core into the separate `github-copilot` plugin, so the private resolver the
+  adapter imported could be — and now is — absent. The probe falls back to the profile's own
+  `COPILOT_GITHUB_TOKEN` (then `GH_TOKEN` / `GITHUB_TOKEN`) through the bound secret scope, which is
+  the same token the old resolver returned. Without it, Copilot dropped to an *attention* card with
+  `No GitHub Copilot token available (ModuleNotFoundError)`.
+- With no core resolver and no token the probe still reports an explicit reason (`RuntimeError`
+  class only), never exception text.
+
+### Tests
+
+- `python3 -m unittest discover -s tests` → **61 tests** (58 before: three cover the fallback, the
+  `GH_TOKEN` path and the no-token reason).
+- `node --experimental-vm-modules --test desktop/plugin.test.mjs` → **22 tests**, unchanged.
+
 ## [1.2.0] - 2026-12-25
 
 Narrowing release: the page keeps only what it is actually used for.

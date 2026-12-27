@@ -69,7 +69,7 @@ and the original [lvabarajithan/hermes-ai-usage-tracker](https://github.com/lvab
 | `anthropic` | `api.anthropic.com/api/oauth/usage` (OAuth accounts only) |
 | `nous` | portal account (subscription credits + renewal) |
 | `openrouter` | `api/v1/credits` + `/key` (balance / key limit) |
-| `copilot` | `api.github.com/copilot_internal/user` |
+| `copilot` | `api.github.com/copilot_internal/user` (token from the profile's `COPILOT_GITHUB_TOKEN`, falling back to `GH_TOKEN` / `GITHUB_TOKEN`; core's resolver is used when it still exists) |
 | `opencode-go` | `opencode.ai/zen/go/v1/usage` (rolling / weekly / monthly) |
 | `opencode-zen` | credits endpoint (pay-as-you-go) |
 | `zai` | `api.z.ai/api/monitor/usage/quota/limit` |
