@@ -46,6 +46,24 @@ under the tag `v1.2.1`. Both failures were memory failures, so both are now gate
 
 5. **Verify** — `gh release view v1.4.0` and `gh run list --workflow Release`.
 
+## Who decides what — do not ask for the tag
+
+Bumping the three files, tagging and publishing the Release are **one mechanical path**: the tag
+push is what runs `release.yml`, so the tag is part of the automation, not a decision to request.
+When `check_version_sync.py` and CI are green, cut the tag and let the workflow publish — stopping
+to ask "shall I tag v1.4.0?" throws away the whole point of the gate, and the release sits
+unpublished exactly like the v1.1.0/v1.2.0/v1.2.1 gap this file exists to prevent.
+
+A human is needed for exactly two things:
+
+- **Publishing outward** — opening the catalog PR in `NousResearch/hermes-agent`, or anything that
+  speaks as the maintainer on someone else's repository.
+- **Touching the live install** — `hermes plugins update` + gateway reload changes what the running
+  gateway serves; Taha may deliberately want the current version to stay put.
+
+Everything inside this repository (version bump, CHANGELOG, tag, GitHub Release, catalog file and
+image URLs) is ours to do; only the two items above wait for a yes.
+
 ## Regenerate the catalog images
 
 Both images come from the real page, not from a mockup: `scripts/render_page_preview.py` runs
