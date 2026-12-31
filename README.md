@@ -81,18 +81,25 @@ and the original [lvabarajithan/hermes-ai-usage-tracker](https://github.com/lvab
 | `claude-subscription-directsdk-experimental` | provider plugin `/usage` hook (Claude Code `get_usage`: session, weekly, per-model) |
 | `vibe-cli` (`mistral-acp`) | `api.mistral.ai/v1/billing/budget` → `vibe_budget` + `/billing/subscription` (monthly Vibe Code budget) |
 | `mistral` (`mistral-vibe`) | `api.mistral.ai/v1/billing/budget` → `api_budget` + `/billing/subscription` (monthly API budget) |
+| *Either Mistral credential* | both rows above, drawn together: one response carries `vibe_budget` and `api_budget` |
 | `antigravity-acp` | provider plugin `/usage` hook, with profile-scoped `agy usage --json` fallback (Gemini & Claude/GPT 5h + weekly windows) |
 | `antigravity-oauth` | provider plugin `/usage` hook (`agy -p /usage` via `hermes-antigravity-oauth` 0.1.7+) |
 | `commandcode-oauth` | provider plugin `/usage` hook (`api.commandcode.ai/alpha/billing/credits` via `hermes-commandcode-oauth`) |
 | *Other provider plugins* | discovered automatically when the registered `ProviderProfile` overrides `fetch_account_usage` |
 
-Mistral is **one plan with two separate usage budgets**, so each gets its own card and they are
-never combined: `vibe-cli` (and local `mistral-acp`) reads only `vibe_budget` and `mistral` (and
-local `mistral-vibe`) reads only `api_budget`. Dedicated credentials (`MISTRAL_VIBE_API_KEY`,
-`mistral` pool / `MISTRAL_API_KEY`) win when present; on local installs where only `mistral-vibe`
-holds the real key, both surfaces can fall back to it while rejecting external-process placeholders
-(such as `"mistral-acp"` or `"vibe-cli"`). If a budget exceeds 100%, the bar clamps at 100% while
-the window detail and details list still report the true overage percentage.
+Mistral is **one plan with two separate usage budgets**, so each row gets its own card and the two
+are never combined or averaged: `vibe-cli` reads only `vibe_budget` and `mistral` reads only
+`api_budget`. **Both cards are drawn whenever a Mistral credential resolves**, whichever local
+plugin is installed, because `GET /billing/budget` returns both rows in one response for the same
+account — a transport id says which row a plugin is *attributed* to, not which row Mistral bills.
+Both community Mistral plugins state their billing target is not guaranteed
+(`hermes-mistral-acp`: "Billing is not guaranteed"; `hermes-mistral-vibe`: "subscription coverage
+not guaranteed"), so showing one row would hide the other row's spend. Either credential
+(`MISTRAL_API_KEY`, `MISTRAL_VIBE_API_KEY`, the `mistral` / `mistral-vibe` pools) can read both,
+rejecting external-process placeholders (such as `"mistral-acp"` or `"vibe-cli"`); a missing row
+leaves only its own card empty and never borrows the other's number. If a budget exceeds 100%, the
+bar clamps at 100% while the window detail and details list still report the true overage
+percentage.
 
 Providers with no public quota API are listed with an explicit reason instead of a fabricated bar.
 

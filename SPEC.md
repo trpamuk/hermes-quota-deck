@@ -70,6 +70,24 @@ quota API → `none`. JS test asserts the fallback path when `surface` is absent
 **Acceptance:** two sequential `/usage` calls with a counting fake transport → exactly one
 `/billing/subscription` per budget row per 30 min, and the existing budget tests stay green.
 
+### S7 — Mistral: both budget rows, never one (Issue #2)
+
+- `/billing/budget` returns `vibe_budget` and `api_budget` in **one** response for one account.
+  A provider transport id (`mistral-acp`, `mistral-vibe`) states which row a plugin is *attributed*
+  to, not which row Mistral bills — its classifier owns that, and both community plugins disclaim
+  the guarantee. So a single-row mapping hides real spend either way, and flipping it only moves
+  the blind spot to the other install.
+- Rule: when a Mistral credential resolves, **both** surfaces (`mistral`, `vibe-cli`) are probed
+  and drawn. When none resolves, neither is added (no phantom card), and a row already in play
+  keeps its explicit "no credential" reason instead of disappearing.
+- Row isolation is unchanged: each card reads only its own row and a missing row leaves only that
+  card empty.
+
+**Acceptance:** `tests/test_mistral_surfaces.py` → an `mistral-acp`-only profile and a
+`mistral-vibe`-only profile both get two quota cards with their own percentages; a credential on
+either side reads both rows; no credential adds no row. Every older surface/budget test stays green
+without weakening an assertion.
+
 ### S5 — Backend coverage for the real gaps
 
 - Add tests for the `403` profile gate (`_resolve_profile`), the `state.db` recent-activity read,

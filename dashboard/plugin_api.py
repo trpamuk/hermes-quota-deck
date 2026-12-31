@@ -397,11 +397,10 @@ _PROVIDER_ALIASES = {
     "gemini-code-assist": "gemini",
     "glm": "zai",
     "moonshot": "kimi-coding",
-    # Local/community Mistral plugins:
-    # - ``mistral-acp`` (Mistral Vibe ACP) launches the local Mistral Vibe CLI over ACP ->
-    #   maps to the Vibe Code budget surface (``vibe-cli`` / ``vibe_budget``).
-    # - ``mistral-vibe`` sends direct HTTP calls to ``api.mistral.ai/v1`` ->
-    #   maps to the Mistral API budget surface (``mistral`` / ``api_budget``).
+    # Local/community Mistral plugins. A transport id says which budget row the plugin is
+    # *attributed* to; it does NOT say which row Mistral charges. Its classifier owns that call and
+    # both community plugins state billing is not guaranteed, so the backend draws both rows
+    # whenever a Mistral credential resolves (Issue #2) — neither direction can hide a card.
     "mistral-acp": "vibe-cli",
     "vibe-acp": "vibe-cli",
     "mistral-vibe-acp": "vibe-cli",
@@ -889,6 +888,25 @@ _MISTRAL_BUDGETS = {
     "vibe-cli": ("vibe_budget", "Vibe Code (monthly)"),
     "mistral": ("api_budget", "API budget (monthly)"),
 }
+# Both rows of the same plan, read by one credential (see ``_mistral_key``).
+_MISTRAL_SURFACES = ("mistral", "vibe-cli")
+
+
+def _mistral_surfaces() -> set[str]:
+    """Both Mistral budget surfaces to draw, or none when no Mistral credential resolves.
+
+    ``/billing/budget`` returns ``vibe_budget`` and ``api_budget`` in one response for the same
+    account, so the installed plugin cannot decide which row a user is allowed to see: mapping a
+    transport id to one row hides the other row's spend (Issue #2). Drawing both is the honest
+    default; no credential at all draws neither, so a profile without Mistral never grows a
+    phantom card.
+    """
+    try:
+        if any(_mistral_key(surface) for surface in _MISTRAL_SURFACES):
+            return set(_MISTRAL_SURFACES)
+    except Exception:  # noqa: BLE001 - a credential hiccup must neither add nor hide cards
+        log.debug("mistral credential probe failed", exc_info=True)
+    return set()
 
 
 def _secret_key(env_name: str) -> Optional[str]:
@@ -904,27 +922,27 @@ def _secret_key(env_name: str) -> Optional[str]:
 
 
 def _mistral_key(provider: str) -> Optional[str]:
-    """The provider's key: dedicated env/runtime first, then ``mistral-vibe`` fallback.
+    """The provider's own credential first, then the other budget's.
 
-    ``vibe-cli`` (and ``mistral-acp``) read ``vibe_budget``; ``mistral`` (and
-    ``mistral-vibe``) read ``api_budget``. Both belong to the same Mistral organization,
-    so on local installs where only the ``mistral-vibe`` plugin holds the real key (and
-    neither ``mistral`` nor ``vibe-cli`` exists in the provider registry), both surfaces
-    can fall back to ``mistral-vibe``'s real credential while keeping the two budget rows
-    strictly isolated. Placeholders from external-process providers (``mistral-acp``,
+    Both rows come back from one ``/billing/budget`` response, so either Mistral credential can
+    read both (``_MISTRAL_SURFACES``). Which row Mistral *charges* is its classifier's call, not
+    something a transport id proves, so the credential only decides where to read — never which
+    numbers a card shows. Placeholders from external-process providers (``mistral-acp``,
     ``vibe-cli``) are rejected by ``_runtime_key`` and never used as Bearer tokens.
     """
     if provider == "vibe-cli":
-        return (
+        own = (
             _secret_key("MISTRAL_VIBE_API_KEY")
             or _runtime_key("vibe-cli")
             or _runtime_key("mistral-vibe")
         )
-    return (
+        return own or _runtime_key("mistral") or _secret_key("MISTRAL_API_KEY")
+    own = (
         _runtime_key("mistral")
         or _secret_key("MISTRAL_API_KEY")
         or _runtime_key("mistral-vibe")
     )
+    return own or _secret_key("MISTRAL_VIBE_API_KEY") or _runtime_key("vibe-cli")
 
 
 def _mistral_plan(provider: str, auth: dict[str, str]) -> Optional[str]:
@@ -972,8 +990,10 @@ def _probe_mistral_billing(provider: str) -> dict[str, Any]:
     source = f"mistral_billing_{budget_key}"
     key = _mistral_key(provider)
     if not key:
-        env = "MISTRAL_VIBE_API_KEY" if provider == "vibe-cli" else "MISTRAL_API_KEY"
-        return _unavailable(f"No Mistral key ({env}) in this profile.", source=source)
+        return _unavailable(
+            "No Mistral credential in this profile (MISTRAL_API_KEY or MISTRAL_VIBE_API_KEY).",
+            source=source,
+        )
     auth = {"Authorization": f"Bearer {key}", "Accept": "application/json"}
     try:
         budget = _get_json(_MISTRAL_BILLING_BASE + "/billing/budget", auth)
@@ -1599,6 +1619,9 @@ def _build_payload(home: Optional[Path], profile_name: Optional[str]) -> dict[st
     plugin_hooks = _run_in_home(home, _plugin_usage_providers)
     active, last_seen = _run_in_home(home, _active_providers)
     configured = _run_in_home(home, _configured_providers)
+    # One Mistral credential reads both budget rows, so both cards belong on the page whichever
+    # local plugin is registered; no credential adds nothing (Issue #2).
+    configured |= _run_in_home(home, _mistral_surfaces)
 
     quota_capable_ids = _QUOTA_CAPABLE | set(plugin_hooks)
     targets = sorted((active | configured) & quota_capable_ids)

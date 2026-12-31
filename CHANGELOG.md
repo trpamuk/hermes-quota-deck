@@ -7,6 +7,39 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.4.0] - 2027-01-01
+
+Both Mistral budget rows are drawn for any single-plugin install (fixes #2).
+
+### Fixed
+
+- **Mistral: both budget rows, never one (Issue #2).** `GET /billing/budget` returns
+  `vibe_budget` **and** `api_budget` in one response for the same account, so a transport id
+  (`mistral-acp`, `mistral-vibe`) can only say which row a plugin is *attributed* to — not which
+  row Mistral bills. Both community plugins disclaim that guarantee (`hermes-mistral-acp`:
+  "Billing is not guaranteed"; `hermes-mistral-vibe`: "subscription coverage not guaranteed"), so
+  the old single-row mapping hid real spend on every install: with only `mistral-acp` registered,
+  `targets` was `{'vibe-cli'}` and the API row never reached the page. Reversing the mapping moves
+  the same blind spot to the other install, which is why neither direction is applied.
+  - `_build_payload` now folds `_mistral_surfaces()` into `configured`: when a Mistral credential
+    resolves, both `mistral` and `vibe-cli` are probed; when none does, neither is added.
+  - `_mistral_key` falls back to the other Mistral credential, so `MISTRAL_API_KEY` alone still
+    fills the Vibe card and `MISTRAL_VIBE_API_KEY` alone still fills the API card. The provider's
+    own credential keeps precedence; external-process placeholders are still rejected.
+  - Row isolation is unchanged: each card reads only its own row, and a missing row leaves only
+    that card empty (`Probe failed`/`no <row> row` reason) instead of borrowing the other number.
+  - The alias comment and README no longer claim a billing direction they cannot prove.
+
+### Tests
+
+- `python3 -m unittest discover -s tests` → **99 tests** (87 before: 12 new in
+  `tests/test_mistral_surfaces.py` covering selection, key fallback, both-rows payloads for an
+  `mistral-acp`-only and a `mistral-vibe`-only profile, row isolation, and the no-credential case).
+- `node --experimental-vm-modules --test desktop/plugin.test.mjs` → **22 tests**, unchanged.
+- Five existing harnesses (`test_surfaces`, `test_backend_gaps`, `test_plan_cache`,
+  `test_provider_compat`) now pin `_mistral_surfaces` so a developer's own Mistral credential can
+  never add rows to a fake payload — assertions were not weakened.
+
 ## [1.3.1] - 2026-12-31
 
 Release automation for the existing 1.3.0 tree — no runtime change to the plugin.

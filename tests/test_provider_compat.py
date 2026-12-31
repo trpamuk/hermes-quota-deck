@@ -80,13 +80,18 @@ API = _load_api()
 
 
 class ProviderNormalizationAndMistralKeys(unittest.TestCase):
-    """Mistral local plugins map to the budget surface they actually consume."""
+    """Local plugin ids map to the budget row they are *attributed* to (Issue #1).
+
+    Attribution is not billing: which row Mistral charges is its classifier's call, so the backend
+    draws both rows whenever a Mistral credential resolves (Issue #2,
+    ``tests/test_mistral_surfaces.py``).
+    """
 
     def test_mistral_acp_maps_to_vibe_cli_and_mistral_vibe_maps_to_mistral(self):
-        # mistral-acp runs the local Mistral Vibe CLI over ACP -> vibe_budget surface.
+        # mistral-acp runs the local Mistral Vibe CLI over ACP -> attributed to the Vibe surface.
         for alias in ("mistral-acp", "vibe-acp", "mistral-vibe-acp", "mistral-acp-native"):
             self.assertEqual(API._normalize_provider(alias), "vibe-cli", alias)
-        # mistral-vibe sends direct HTTP calls to api.mistral.ai/v1 -> api_budget surface.
+        # mistral-vibe sends direct HTTP calls to api.mistral.ai/v1 -> attributed to the API surface.
         for alias in ("mistral-vibe", "mistral-ai", "mistral"):
             self.assertEqual(API._normalize_provider(alias), "mistral", alias)
 
@@ -198,6 +203,7 @@ class ProviderNormalizationAndMistralKeys(unittest.TestCase):
              mock.patch.object(API, "_provider_labels", return_value=dict(API._FALLBACK_LABELS)), \
              mock.patch.object(API, "_active_providers", return_value=({"vibe-cli", "mistral"}, {})), \
              mock.patch.object(API, "_configured_providers", return_value={"mistral"}), \
+             mock.patch.object(API, "_mistral_surfaces", return_value=set()), \
              mock.patch.object(API, "_profile_rows", return_value=[]), \
              mock.patch.object(API, "_timezone_name", return_value="UTC"), \
              mock.patch.object(API, "_run_in_home", side_effect=lambda home, fn: fn()):
@@ -362,6 +368,7 @@ class OAuthAndPluginHookProbes(unittest.TestCase):
         with mock.patch.dict(sys.modules, modules), \
              mock.patch.object(API, "_active_providers", return_value=({"acme-oauth", "plain-api"}, {})), \
              mock.patch.object(API, "_configured_providers", return_value={"acme-oauth", "plain-api"}), \
+             mock.patch.object(API, "_mistral_surfaces", return_value=set()), \
              mock.patch.object(API, "_profile_rows", return_value=[]), \
              mock.patch.object(API, "_timezone_name", return_value="UTC"), \
              mock.patch.object(API, "_run_in_home", side_effect=lambda home, fn: fn()):

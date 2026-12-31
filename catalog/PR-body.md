@@ -56,9 +56,10 @@ base with substantial new capabilities and tests:
 - **Per-profile singleflight** coalescing in the backend so concurrent refreshes never spawn
   duplicate CLI/HTTP probes;
 - **Side-by-side cache isolation** (`queryKey: [ID, ...]`) verified by unit tests;
-- Automated CI covering 22 Node rendering/isolation tests + 81 Python backend unit tests (surfaces,
+- Automated CI covering 22 Node rendering/isolation tests + 99 Python backend unit tests (surfaces,
   plan cache, the 403 profile gate, the state.db activity read, Copilot token fallback, local
-  provider normalization, placeholder guard, and dynamic plugin usage hooks).
+  provider normalization, placeholder guard, dynamic plugin usage hooks, and both Mistral budget
+  rows drawn for either community plugin).
 
 ## Checklist
 

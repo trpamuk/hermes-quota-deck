@@ -143,6 +143,7 @@ class PlanCacheTests(unittest.TestCase):
         with mock.patch.object(API, "_provider_labels", return_value=labels), \
              mock.patch.object(API, "_active_providers", return_value=(set(), {})), \
              mock.patch.object(API, "_configured_providers", return_value={"vibe-cli", "mistral"}), \
+             mock.patch.object(API, "_mistral_surfaces", return_value=set()), \
              mock.patch.object(API, "_profile_rows", return_value=[]), \
              mock.patch.object(API, "_timezone_name", return_value="UTC"), \
              mock.patch.object(API, "_run_in_home", side_effect=lambda home, fn: fn()):
@@ -214,6 +215,7 @@ class PlanCacheTests(unittest.TestCase):
         with mock.patch.object(API, "_provider_labels", return_value=labels), \
              mock.patch.object(API, "_active_providers", return_value=(set(), {})), \
              mock.patch.object(API, "_configured_providers", return_value={"vibe-cli", "mistral"}), \
+             mock.patch.object(API, "_mistral_surfaces", return_value=set()), \
              mock.patch.object(API, "_profile_rows", return_value=[]), \
              mock.patch.object(API, "_timezone_name", return_value="UTC"), \
              mock.patch.object(API, "_run_in_home", side_effect=lambda home, fn: fn()):
@@ -235,6 +237,7 @@ class PlanCacheTests(unittest.TestCase):
         with mock.patch.object(API, "_provider_labels", return_value=labels), \
              mock.patch.object(API, "_active_providers", return_value=(set(), {})), \
              mock.patch.object(API, "_configured_providers", return_value={"vibe-cli", "mistral"}), \
+             mock.patch.object(API, "_mistral_surfaces", return_value=set()), \
              mock.patch.object(API, "_profile_rows", return_value=[]), \
              mock.patch.object(API, "_resolve_profile", return_value=(None, "default", None, 200)), \
              mock.patch.object(API, "_timezone_name", return_value="UTC"), \
