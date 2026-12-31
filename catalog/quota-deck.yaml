@@ -10,11 +10,11 @@
 name: quota-deck
 title: Quota Deck
 repo: https://github.com/trpamuk/hermes-quota-deck
-sha: "REPLACE_WITH_40_HEX_RELEASE_COMMIT"   # tag v1.3.1
+sha: "ce447f3837d62839f3a4ff990b2a1870aa701022"   # tag v1.3.1
 version: "1.3.1"
-image: https://raw.githubusercontent.com/trpamuk/hermes-quota-deck/main/docs/assets/cover.png
+image: https://raw.githubusercontent.com/trpamuk/hermes-quota-deck/ce447f3837d62839f3a4ff990b2a1870aa701022/docs/assets/cover.png
 screenshots:
-  - https://raw.githubusercontent.com/trpamuk/hermes-quota-deck/main/docs/assets/page-default.png
+  - https://raw.githubusercontent.com/trpamuk/hermes-quota-deck/ce447f3837d62839f3a4ff990b2a1870aa701022/docs/assets/page-default.png
 description: "Live multi-profile subscription-quota deck for every AI provider Hermes can route to: a page that opens on an All Profiles view, with a per-profile picker limited to profiles where the plugin is enabled. Supports Codex, Claude, Claude Code subscription, Copilot, OpenCode Go/Zen, Z.AI, Kimi, MiniMax, Nous, OpenRouter, DeepSeek, Mistral Vibe (CLI / ACP) and Mistral API (mistral / mistral-vibe, separated budgets with overage reporting), Antigravity ACP (Gemini + Claude/GPT 5h & weekly pools), Antigravity OAuth, CommandCode OAuth, and any provider plugin implementing fetch_account_usage. Disclosure — Derived from quota-watch (OrioQuezac) and ai-usage-tracker (Abarajithan). Read-only: queries each configured provider's quota endpoint (listed in the README) using credentials resolved in-process through Hermes and never sent to the page. For antigravity-acp, tries Hermes Core's provider usage hook first and falls back to running the profile's pinned `agy` binary (`[cli, 'usage', '--json']`, shell=False, AGY_CLI_DISABLE_AUTO_UPDATE=true, scoped strictly to the profile's isolated home). Reads each profile's config.yaml (enabled plugins, timezone) and read-only state.db (recent provider activity). Stores only an in-memory 60 s cache with per-profile singleflight coalescing and three plugin-scoped UI preferences. No telemetry, background daemons, or self-updates."
 maintainer: trpamuk
 tier: community

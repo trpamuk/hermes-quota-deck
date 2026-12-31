@@ -1,6 +1,6 @@
 # Add quota-deck to the plugin catalog
 
-Adds one file, `plugin-catalog/quota-deck.yaml`, pinned to the `v1.3.0` release commit of
+Adds one file, `plugin-catalog/quota-deck.yaml`, pinned to the `v1.3.1` release commit of
 https://github.com/trpamuk/hermes-quota-deck.
 
 ## What the plugin does
@@ -63,11 +63,11 @@ base with substantial new capabilities and tests:
 ## Checklist
 
 - [x] Owner-submitted (`trpamuk` owns the repository)
-- [ ] Public repository, released (tag `v1.3.0`), full 40-hex SHA pinned
+- [x] Public repository, released (tag `v1.3.1`), full 40-hex SHA pinned
 - [x] Capabilities: none (no tools, hooks or middleware), `requires_env: []`
 - [x] `hermes plugins validate` passes
-- [ ] `python3 scripts/validate_plugin_catalog.py plugin-catalog/quota-deck.yaml` passes
-- [ ] Cover image & screenshots added
+- [x] `python3 scripts/validate_plugin_catalog.py plugin-catalog/quota-deck.yaml` passes (`OK: 1 file(s) valid`)
+- [x] Cover image & screenshots added (`docs/assets/`, pinned to the same 40-hex commit)
 
 ## Verify locally
 
