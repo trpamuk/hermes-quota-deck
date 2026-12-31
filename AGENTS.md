@@ -19,10 +19,11 @@ and never serialized.
   `jsx()` calls, imports only from `@hermes/plugin-sdk`, `react`, `react/jsx-runtime`.
   Hermes copies it to `desktop-plugins/<id>/`.
 - `desktop/plugin.test.mjs` — node rendering & cache-isolation tests against SDK/React stubs.
-- `tests/` — Python backend unit tests, six files (`test_mistral_budgets.py`,
-  `test_antigravity_acp.py`, `test_surfaces.py`, `test_plan_cache.py`, `test_backend_gaps.py`,
-  `test_provider_compat.py`; 81 tests), stubbing `fastapi`/`httpx` so they run without runtime
-  deps or live accounts.
+- `tests/` — Python unit tests, seven files (`test_mistral_budgets.py`, `test_antigravity_acp.py`,
+  `test_surfaces.py`, `test_plan_cache.py`, `test_backend_gaps.py`, `test_provider_compat.py`,
+  `test_version_sync.py`; 87 tests), stubbing `fastapi`/`httpx` so they run without runtime deps
+  or live accounts. `tests/fixtures/preview_usage.json` is a synthetic wire-shaped `/usage`
+  payload for the page renderer — never put a real probe payload there (it is public and pinned).
 - `SPEC.md` — the v1.1 contract (surfaces, worst-window hero, plan cache); amend it before changing
   what the page promises.
 - `catalog/` — Hermes plugin-catalog submission template (`quota-deck.yaml`, `PR-body.md`).
@@ -34,7 +35,8 @@ and never serialized.
   `_PLUGIN_ID` in `dashboard/plugin_api.py`, and `ID` in `desktop/plugin.js`; backend route prefix
   and TanStack `queryKey[0]` derive from it (required for side-by-side coexistence with other
   quota plugins on the shared desktop `QueryClient`).
-- Bump the version in `plugin.yaml` and `dashboard/manifest.json` together.
+- Bump the version in `plugin.yaml`, `dashboard/manifest.json` and `CHANGELOG.md` in one commit —
+  `scripts/check_version_sync.py` fails CI (and the release workflow) when they disagree.
 - Keep all MIT copyright lines in `LICENSE` (`Abarajithan`, `OrioQuezac`, `Taha Pamuk`).
 - Never fabricate a bar: a provider without a quota API gets an explicit reason.
 - Probe errors go on the wire as `_describe_error(exc)` only (class name, HTTP status), never
@@ -57,6 +59,7 @@ Static checks and tests (same as CI):
 
     node --check desktop/plugin.js
     node --experimental-vm-modules --test desktop/plugin.test.mjs
+    python3 scripts/check_version_sync.py
     python3 -m py_compile dashboard/plugin_api.py __init__.py
     python3 -m unittest discover -s tests -v
     python3 -m json.tool dashboard/manifest.json > /dev/null

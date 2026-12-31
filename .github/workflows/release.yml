@@ -1,0 +1,54 @@
+name: Release
+
+# Tag pushes used to be pure ceremony: v1.1.0, v1.2.0 and v1.2.1 were tagged with no
+# GitHub Release behind them, so the repo's "Latest" stayed v1.0.0 for three versions.
+# The release is now a consequence of pushing a tag, not a step someone remembers:
+#   git tag -a v1.3.0 -m "Quota Deck 1.3.0" && git push origin v1.3.0
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      # A tag that disagrees with the tree must not publish: 1.3.0 once shipped as
+      # tag v1.2.1 with every file already reading 1.3.0.
+      - name: Tag matches the tree
+        run: python scripts/check_version_sync.py --tag "$GITHUB_REF_NAME"
+
+      # Same static checks as CI, repeated here because a release must stand alone
+      # even when the tag is pushed before the branch CI run finishes.
+      - name: Static checks
+        run: |
+          node --check desktop/plugin.js
+          node --experimental-vm-modules --test desktop/plugin.test.mjs
+          python -m py_compile dashboard/plugin_api.py __init__.py
+          python -m unittest discover -s tests
+          python -m json.tool dashboard/manifest.json > /dev/null
+
+      - name: Release notes from CHANGELOG.md
+        run: python scripts/changelog_section.py "${GITHUB_REF_NAME#v}" > RELEASE_NOTES.md
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            gh release edit "$GITHUB_REF_NAME" --title "Quota Deck ${GITHUB_REF_NAME#v}" --notes-file RELEASE_NOTES.md
+          else
+            gh release create "$GITHUB_REF_NAME" \
+              --title "Quota Deck ${GITHUB_REF_NAME#v}" \
+              --notes-file RELEASE_NOTES.md \
+              --latest
+          fi

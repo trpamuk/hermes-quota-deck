@@ -1,0 +1,238 @@
+{
+  "_comment": "Fixture for scripts/render_page_preview.py — synthetic values in the exact wire shape of GET /profiles and GET /usage. Never replace these with a real probe payload: this file ships in the public repo and is pinned by the catalog sha.",
+  "profiles": {
+    "profiles": [
+      {
+        "name": "default",
+        "path": "/home/you/.hermes",
+        "is_default": true,
+        "is_server": true,
+        "gateway_running": true,
+        "plugin_enabled": true
+      }
+    ]
+  },
+  "usage": {
+    "generated_at": "2026-01-01T09:20:00+00:00",
+    "timezone": "Europe/Istanbul",
+    "profile": "default",
+    "probe_seconds": 1.83,
+    "cached": false,
+    "cache_age_seconds": 0.0,
+    "providers": [
+      {
+        "id": "antigravity-acp",
+        "label": "Antigravity ACP",
+        "configured": true,
+        "quota_capable": true,
+        "active": true,
+        "last_active_at": "2026-01-01T09:16:00+00:00",
+        "surface": "quota",
+        "quota": {
+          "available": true,
+          "source": "agy usage",
+          "title": "Account limits",
+          "plan": "Antigravity",
+          "windows": [
+            {
+              "label": "Weekly",
+              "used_percent": 71,
+              "remaining_percent": 29,
+              "reset_at": "2026-01-06T00:00:00+00:00",
+              "detail": null
+            },
+            {
+              "label": "5h",
+              "used_percent": 46,
+              "remaining_percent": 54,
+              "reset_at": "2026-01-01T12:10:00+00:00",
+              "detail": null
+            },
+            {
+              "label": "Claude & GPT · 5h",
+              "used_percent": 20,
+              "remaining_percent": 80,
+              "reset_at": "2026-01-01T13:02:00+00:00",
+              "detail": null
+            }
+          ],
+          "details": [
+            "Binary: agy 1.6.4",
+            "Auto-update: disabled"
+          ],
+          "unavailable_reason": null,
+          "fetched_at": "2026-01-01T09:20:00+00:00",
+          "probe_error": false
+        }
+      },
+      {
+        "id": "claude",
+        "label": "Claude",
+        "configured": true,
+        "quota_capable": true,
+        "active": true,
+        "last_active_at": "2026-01-01T09:18:00+00:00",
+        "surface": "quota",
+        "quota": {
+          "available": true,
+          "source": "usage_api",
+          "title": "Account limits",
+          "plan": "Max 5x",
+          "windows": [
+            {
+              "label": "5h",
+              "used_percent": 100,
+              "remaining_percent": 0,
+              "reset_at": "2026-01-01T10:05:00+00:00",
+              "detail": null
+            },
+            {
+              "label": "Weekly",
+              "used_percent": 55,
+              "remaining_percent": 45,
+              "reset_at": "2026-01-04T04:00:00+00:00",
+              "detail": null
+            }
+          ],
+          "details": [
+            "Plan: Max 5x"
+          ],
+          "unavailable_reason": null,
+          "fetched_at": "2026-01-01T09:20:00+00:00",
+          "probe_error": false
+        }
+      },
+      {
+        "id": "deepseek",
+        "label": "DeepSeek",
+        "configured": true,
+        "quota_capable": false,
+        "active": true,
+        "last_active_at": "2026-01-01T09:20:00+00:00",
+        "surface": "balance",
+        "quota": {
+          "available": true,
+          "source": "balance_api",
+          "title": "Balance",
+          "plan": null,
+          "windows": [],
+          "details": [
+            "Balance: $6.42"
+          ],
+          "unavailable_reason": null,
+          "fetched_at": "2026-01-01T09:20:00+00:00",
+          "probe_error": false
+        }
+      },
+      {
+        "id": "copilot",
+        "label": "GitHub Copilot",
+        "configured": true,
+        "quota_capable": true,
+        "active": true,
+        "last_active_at": "2026-01-01T08:55:00+00:00",
+        "surface": "attention",
+        "quota": {
+          "available": false,
+          "source": "usage_api",
+          "title": "Account limits",
+          "plan": null,
+          "windows": [],
+          "details": [],
+          "unavailable_reason": "Usage probe failed: HTTP 401",
+          "fetched_at": "2026-01-01T09:20:00+00:00",
+          "probe_error": true
+        }
+      },
+      {
+        "id": "codex",
+        "label": "OpenAI Codex",
+        "configured": true,
+        "quota_capable": true,
+        "active": true,
+        "last_active_at": "2026-01-01T09:12:00+00:00",
+        "surface": "quota",
+        "quota": {
+          "available": true,
+          "source": "usage_api",
+          "title": "Account limits",
+          "plan": "ChatGPT Plus",
+          "windows": [
+            {
+              "label": "5h",
+              "used_percent": 74,
+              "remaining_percent": 26,
+              "reset_at": "2026-01-01T11:41:00+00:00",
+              "detail": "0.74 of 1.00 used"
+            },
+            {
+              "label": "Weekly",
+              "used_percent": 38,
+              "remaining_percent": 62,
+              "reset_at": "2026-01-05T07:00:00+00:00",
+              "detail": null
+            }
+          ],
+          "details": [
+            "Plan: ChatGPT Plus",
+            "Source: usage_api"
+          ],
+          "unavailable_reason": null,
+          "fetched_at": "2026-01-01T09:20:00+00:00",
+          "probe_error": false
+        }
+      },
+      {
+        "id": "openrouter",
+        "label": "OpenRouter",
+        "configured": true,
+        "quota_capable": true,
+        "active": true,
+        "last_active_at": "2026-01-01T09:19:00+00:00",
+        "surface": "quota",
+        "quota": {
+          "available": true,
+          "source": "usage_api",
+          "title": "Account limits",
+          "plan": "Pay as you go",
+          "windows": [
+            {
+              "label": "Daily",
+              "used_percent": 12,
+              "remaining_percent": 88,
+              "reset_at": "2026-01-02T00:00:00+00:00",
+              "detail": "$8.80 of $10.00 left"
+            }
+          ],
+          "details": [
+            "Credits remaining: $14.20"
+          ],
+          "unavailable_reason": null,
+          "fetched_at": "2026-01-01T09:20:00+00:00",
+          "probe_error": false
+        }
+      },
+      {
+        "id": "zai",
+        "label": "Z.AI",
+        "configured": true,
+        "quota_capable": false,
+        "active": false,
+        "last_active_at": "2025-12-29T14:02:00+00:00",
+        "surface": "none",
+        "quota": {
+          "available": false,
+          "source": "none",
+          "title": "Account limits",
+          "plan": null,
+          "windows": [],
+          "details": [],
+          "unavailable_reason": "No public subscription-quota API for this provider.",
+          "fetched_at": "2026-01-01T09:20:00+00:00",
+          "probe_error": false
+        }
+      }
+    ]
+  },
+  "now": "2026-01-01T09:20:00Z"
+}

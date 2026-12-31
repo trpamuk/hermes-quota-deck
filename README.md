@@ -2,6 +2,8 @@
 
 *Live multi-profile subscription-quota deck for every AI provider Hermes can route to.*
 
+![Quota Deck page](docs/assets/page-default.png)
+
 Quota Deck is a Hermes plugin that shows the live **subscription quota** of every AI provider
 Hermes can route to: a page (sidebar → *Quota Deck*) that opens on an **All profiles** multi-pane
 view, with a per-profile picker to drill into one profile.
@@ -171,10 +173,18 @@ No `npm install` or live provider credentials required:
 ```bash
 node --check desktop/plugin.js
 node --experimental-vm-modules --test desktop/plugin.test.mjs
+python3 scripts/check_version_sync.py
 python3 -m py_compile dashboard/plugin_api.py __init__.py
 python3 -m unittest discover -s tests -v
 python3 -m json.tool dashboard/manifest.json > /dev/null
 hermes plugins validate .
 ```
+
+Releasing (tag → GitHub Release → catalog pin) is documented in [docs/releasing.md](docs/releasing.md):
+`scripts/check_version_sync.py` fails CI when `plugin.yaml`, `dashboard/manifest.json` and
+`CHANGELOG.md` disagree, and a `v*` tag push publishes the Release from the CHANGELOG section.
+
+The README and catalog screenshots are rendered from `desktop/plugin.js` itself by
+`scripts/render_page_preview.py` (SDK stubs, synthetic fixture), never drawn by hand.
 
 See [CHANGELOG.md](CHANGELOG.md) and [CONTRIBUTING.md](CONTRIBUTING.md).

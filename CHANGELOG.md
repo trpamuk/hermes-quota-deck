@@ -7,6 +7,35 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.3.1] - 2026-12-31
+
+Release automation for the existing 1.3.0 tree — no runtime change to the plugin.
+
+### Added
+
+- **Version-sync gate (CI + release).** `scripts/check_version_sync.py` requires
+  `plugin.yaml`, `dashboard/manifest.json` and the newest `CHANGELOG.md` heading to agree, and
+  with `--tag` that the pushed tag matches them. The 1.3.0 tree had shipped under the tag
+  `v1.2.1`, and nothing caught it because no check compared the three.
+- **Tag-driven GitHub Release.** `.github/workflows/release.yml` runs on a `v*` tag push, refuses
+  a tag that disagrees with the tree, re-runs the static checks, and publishes the Release with
+  `scripts/changelog_section.py`'s output as its notes. `v1.1.0`, `v1.2.0` and `v1.2.1` had been
+  tagged with no Release behind them, so "Latest" stayed v1.0.0 for three versions.
+- **Page-render preview pipeline.** `scripts/render_page_preview.py` evaluates the real
+  `desktop/plugin.js` with SDK stubs and serialises the page to HTML against
+  `tests/fixtures/preview_usage.json` (synthetic, wire-shaped), so README/catalog images come
+  from the shipping code instead of a hand-made mockup.
+- **`docs/releasing.md`** — bump, tag, verify, catalog pin, and the two facts that look wrong and
+  are not (`requires_hermes: ">=0.21"` is gated against the running Hermes, not the stale PyPI
+  channel; `hermes plugins validate` cannot run on a bare CI runner, so it stays a manual step).
+
+### Changed
+
+- **README** now carries the rendered page screenshot.
+- **`catalog/quota-deck.yaml`** declares `version: "1.3.0"`, `image` and `screenshots`, and points
+  at `docs/assets/` inside this repo.
+- **Tests** — 87 Python (6 new in `tests/test_version_sync.py`), 22 Node unchanged.
+
 ## [1.3.0] - 2026-12-31
 
 Local/community provider compatibility and automatic plugin `/usage` hook discovery (fixes #1).
