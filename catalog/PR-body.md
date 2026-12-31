@@ -3,6 +3,10 @@
 Adds one file, `plugin-catalog/quota-deck.yaml`, pinned to the `v1.3.1` release commit of
 https://github.com/trpamuk/hermes-quota-deck.
 
+> Every claim below describes the **pinned** commit (`ce447f3`, tag `v1.3.1`) — a PR body is
+> published text, so a retarget to a newer tag must update the `sha`, `version`, image URLs **and**
+> these counts together (see `docs/releasing.md`).
+
 ## What the plugin does
 
 Shows **live subscription-quota windows** for every AI provider Hermes can route to — including
@@ -43,8 +47,9 @@ estimates.
 ## Why a separate listing (rule 16)
 
 `quota-watch` (`OrioQuezac/hermes-quota-watch`) has had no maintainer response to PRs (including
-PR #6) or commits since 2026-12-18 (30+ days at submission time). **Quota Deck** builds on that
-base with substantial new capabilities and tests:
+PR #6) and no commits since 2026-12-18. **Re-measure the day count when the PR is actually opened**
+— rule 16 wants 30+, and on 2026-12-31 it was 13. **Quota Deck** builds on that base with
+substantial new capabilities and tests:
 
 - **All profiles** multi-pane view on one page (never summing/averaging across profiles, per-pane
   fault isolation, and the default view: the page opens on it);
@@ -56,10 +61,9 @@ base with substantial new capabilities and tests:
 - **Per-profile singleflight** coalescing in the backend so concurrent refreshes never spawn
   duplicate CLI/HTTP probes;
 - **Side-by-side cache isolation** (`queryKey: [ID, ...]`) verified by unit tests;
-- Automated CI covering 22 Node rendering/isolation tests + 99 Python backend unit tests (surfaces,
+- Automated CI covering 22 Node rendering/isolation tests + 87 Python backend unit tests (surfaces,
   plan cache, the 403 profile gate, the state.db activity read, Copilot token fallback, local
-  provider normalization, placeholder guard, dynamic plugin usage hooks, and both Mistral budget
-  rows drawn for either community plugin).
+  provider normalization, placeholder guard, and dynamic plugin usage hooks).
 
 ## Checklist
 
