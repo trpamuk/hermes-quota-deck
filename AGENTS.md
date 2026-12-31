@@ -27,7 +27,13 @@ and never serialized.
 - `SPEC.md` — the v1.1 contract (surfaces, worst-window hero, plan cache); amend it before changing
   what the page promises.
 - `catalog/` — Hermes plugin-catalog submission template (`quota-deck.yaml`, `PR-body.md`).
-- `.github/workflows/ci.yml` — CI checks.
+- `scripts/` — `check_version_sync.py` (version gate), `changelog_section.py` (release notes),
+  `render_page_preview.py` (renders `desktop/plugin.js` to HTML for the README/catalog images).
+- `docs/releasing.md` — bump → tag → Release → catalog pin, and the image regeneration steps.
+- `docs/assets/` — `cover.png` / `page-default.png` referenced by the README and pinned by the
+  catalog entry's `sha`; regenerate with `scripts/render_page_preview.py`, never redraw by hand.
+- `.github/workflows/ci.yml` — CI checks. `release.yml` publishes the GitHub Release on a `v*`
+  tag push and refuses a tag that disagrees with the tree.
 
 ## Conventions
 
