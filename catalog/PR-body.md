@@ -1,9 +1,9 @@
 # Add quota-deck to the plugin catalog
 
-Adds one file, `plugin-catalog/quota-deck.yaml`, pinned to the `v1.3.1` release commit of
+Adds one file, `plugin-catalog/quota-deck.yaml`, pinned to the `v1.4.0` release commit of
 https://github.com/trpamuk/hermes-quota-deck.
 
-> Every claim below describes the **pinned** commit (`ce447f3`, tag `v1.3.1`) — a PR body is
+> Every claim below describes the **pinned** commit (`863536d`, tag `v1.4.0`) — a PR body is
 > published text, so a retarget to a newer tag must update the `sha`, `version`, image URLs **and**
 > these counts together (see `docs/releasing.md`).
 
@@ -61,14 +61,15 @@ substantial new capabilities and tests:
 - **Per-profile singleflight** coalescing in the backend so concurrent refreshes never spawn
   duplicate CLI/HTTP probes;
 - **Side-by-side cache isolation** (`queryKey: [ID, ...]`) verified by unit tests;
-- Automated CI covering 22 Node rendering/isolation tests + 87 Python backend unit tests (surfaces,
+- Automated CI covering 22 Node rendering/isolation tests + 99 Python backend unit tests (surfaces,
   plan cache, the 403 profile gate, the state.db activity read, Copilot token fallback, local
-  provider normalization, placeholder guard, and dynamic plugin usage hooks).
+  provider normalization, placeholder guard, dynamic plugin usage hooks, and both Mistral budget
+  rows drawn for either community plugin).
 
 ## Checklist
 
 - [x] Owner-submitted (`trpamuk` owns the repository)
-- [x] Public repository, released (tag `v1.3.1`), full 40-hex SHA pinned
+- [x] Public repository, released (tag `v1.4.0`), full 40-hex SHA pinned
 - [x] Capabilities: none (no tools, hooks or middleware), `requires_env: []`
 - [x] `hermes plugins validate` passes
 - [x] `python3 scripts/validate_plugin_catalog.py plugin-catalog/quota-deck.yaml` passes (`OK: 1 file(s) valid`)
