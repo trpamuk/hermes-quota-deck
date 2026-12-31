@@ -354,6 +354,7 @@ class ProviderLabelCoverage(unittest.TestCase):
         "anthropic", "openai-codex", "copilot", "gemini", "zai", "minimax",
         "kimi-coding", "deepseek", "xai", "opencode-zen", "opencode-go",
         "lmstudio", "nous", "openrouter", "vibe-cli", "mistral", "antigravity-acp",
+        "mistral-acp", "mistral-vibe", "antigravity-oauth", "commandcode-oauth",
         "claude-subscription-directsdk-experimental",
     )
 

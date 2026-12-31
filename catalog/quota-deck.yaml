@@ -1,15 +1,15 @@
 # Template for NousResearch/hermes-agent → plugin-catalog/quota-deck.yaml
 #
 # Before opening the catalog PR (see catalog/PR-body.md):
-#   - sha: the v1.2.1 tag commit, full 40 hex, quoted: git rev-parse v1.2.1^{commit}
+#   - sha: the v1.3.0 tag commit, full 40 hex, quoted: git rev-parse v1.3.0^{commit}
 #     (an all-digit SHA would otherwise parse as a YAML integer and fail validation).
 #   - image: point to assets/cover.png (or .jpg) at that pinned commit once added.
 #   - check: python3 scripts/validate_plugin_catalog.py plugin-catalog/quota-deck.yaml
 name: quota-deck
 title: Quota Deck
 repo: https://github.com/trpamuk/hermes-quota-deck
-sha: "REPLACE_WITH_40_HEX_RELEASE_COMMIT"   # tag v1.2.1
-description: "Live multi-profile subscription-quota deck for every AI provider Hermes can route to: a page that opens on an All Profiles view, with a per-profile picker limited to profiles where the plugin is enabled. Supports Codex, Claude, Claude Code subscription, Copilot, OpenCode Go/Zen, Z.AI, Kimi, MiniMax, Nous, OpenRouter, DeepSeek, Mistral Vibe (CLI) and Mistral API (separated budgets with overage reporting), and Antigravity ACP (Gemini + Claude/GPT 5h & weekly pools). Disclosure — Derived from quota-watch (OrioQuezac) and ai-usage-tracker (Abarajithan). Read-only: queries each configured provider's quota endpoint (listed in the README) using credentials resolved in-process through Hermes and never sent to the page. For antigravity-acp, tries Hermes Core's provider usage hook first and falls back to running the profile's pinned `agy` binary (`[cli, 'usage', '--json']`, shell=False, AGY_CLI_DISABLE_AUTO_UPDATE=true, scoped strictly to the profile's isolated home). Reads each profile's config.yaml (enabled plugins, timezone) and read-only state.db (recent provider activity). Stores only an in-memory 60 s cache with per-profile singleflight coalescing and three plugin-scoped UI preferences. No telemetry, background daemons, or self-updates."
+sha: "REPLACE_WITH_40_HEX_RELEASE_COMMIT"   # tag v1.3.0
+description: "Live multi-profile subscription-quota deck for every AI provider Hermes can route to: a page that opens on an All Profiles view, with a per-profile picker limited to profiles where the plugin is enabled. Supports Codex, Claude, Claude Code subscription, Copilot, OpenCode Go/Zen, Z.AI, Kimi, MiniMax, Nous, OpenRouter, DeepSeek, Mistral Vibe (CLI / ACP) and Mistral API (mistral / mistral-vibe, separated budgets with overage reporting), Antigravity ACP (Gemini + Claude/GPT 5h & weekly pools), Antigravity OAuth, CommandCode OAuth, and any provider plugin implementing fetch_account_usage. Disclosure — Derived from quota-watch (OrioQuezac) and ai-usage-tracker (Abarajithan). Read-only: queries each configured provider's quota endpoint (listed in the README) using credentials resolved in-process through Hermes and never sent to the page. For antigravity-acp, tries Hermes Core's provider usage hook first and falls back to running the profile's pinned `agy` binary (`[cli, 'usage', '--json']`, shell=False, AGY_CLI_DISABLE_AUTO_UPDATE=true, scoped strictly to the profile's isolated home). Reads each profile's config.yaml (enabled plugins, timezone) and read-only state.db (recent provider activity). Stores only an in-memory 60 s cache with per-profile singleflight coalescing and three plugin-scoped UI preferences. No telemetry, background daemons, or self-updates."
 maintainer: trpamuk
 tier: community
 category: desktop

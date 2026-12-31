@@ -77,14 +77,20 @@ and the original [lvabarajithan/hermes-ai-usage-tracker](https://github.com/lvab
 | `minimax` | `api.minimax.io/v1/api/openplatform/coding_plan/remains` |
 | `deepseek` | `api.deepseek.com/user/balance` |
 | `claude-subscription-directsdk-experimental` | provider plugin `/usage` hook (Claude Code `get_usage`: session, weekly, per-model) |
-| `vibe-cli` | `api.mistral.ai/v1/billing/budget` → `vibe_budget` + `/billing/subscription` (monthly Vibe Code budget) |
-| `mistral` | `api.mistral.ai/v1/billing/budget` → `api_budget` + `/billing/subscription` (monthly API budget) |
+| `vibe-cli` (`mistral-acp`) | `api.mistral.ai/v1/billing/budget` → `vibe_budget` + `/billing/subscription` (monthly Vibe Code budget) |
+| `mistral` (`mistral-vibe`) | `api.mistral.ai/v1/billing/budget` → `api_budget` + `/billing/subscription` (monthly API budget) |
 | `antigravity-acp` | provider plugin `/usage` hook, with profile-scoped `agy usage --json` fallback (Gemini & Claude/GPT 5h + weekly windows) |
+| `antigravity-oauth` | provider plugin `/usage` hook (`agy -p /usage` via `hermes-antigravity-oauth` 0.1.7+) |
+| `commandcode-oauth` | provider plugin `/usage` hook (`api.commandcode.ai/alpha/billing/credits` via `hermes-commandcode-oauth`) |
+| *Other provider plugins* | discovered automatically when the registered `ProviderProfile` overrides `fetch_account_usage` |
 
 Mistral is **one plan with two separate usage budgets**, so each gets its own card and they are
-never combined: `vibe-cli` reads only `vibe_budget` (`MISTRAL_VIBE_API_KEY`) and `mistral` reads
-only `api_budget` (`mistral` credential pool). If a budget exceeds 100%, the bar clamps at 100%
-while the window detail and details list still report the true overage percentage.
+never combined: `vibe-cli` (and local `mistral-acp`) reads only `vibe_budget` and `mistral` (and
+local `mistral-vibe`) reads only `api_budget`. Dedicated credentials (`MISTRAL_VIBE_API_KEY`,
+`mistral` pool / `MISTRAL_API_KEY`) win when present; on local installs where only `mistral-vibe`
+holds the real key, both surfaces can fall back to it while rejecting external-process placeholders
+(such as `"mistral-acp"` or `"vibe-cli"`). If a budget exceeds 100%, the bar clamps at 100% while
+the window detail and details list still report the true overage percentage.
 
 Providers with no public quota API are listed with an explicit reason instead of a fabricated bar.
 

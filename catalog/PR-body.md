@@ -1,16 +1,18 @@
 # Add quota-deck to the plugin catalog
 
-Adds one file, `plugin-catalog/quota-deck.yaml`, pinned to the `v1.2.1` release commit of
+Adds one file, `plugin-catalog/quota-deck.yaml`, pinned to the `v1.3.0` release commit of
 https://github.com/trpamuk/hermes-quota-deck.
 
 ## What the plugin does
 
 Shows **live subscription-quota windows** for every AI provider Hermes can route to — including
 Codex, Claude, Claude Code subscription, Copilot, OpenCode Go/Zen, Z.AI, Kimi, MiniMax, Nous,
-OpenRouter, DeepSeek, **Mistral Vibe (CLI)**, **Mistral API**, and **Antigravity ACP** — as a
-page (sidebar → *Quota Deck*) that opens on an **All profiles** multi-pane view, with a
-per-profile picker. Providers with no quota API get an explicit reason, never a fabricated bar.
-Quota windows only: no token counting or cost estimates.
+OpenRouter, DeepSeek, **Mistral Vibe (CLI / ACP)**, **Mistral API (`mistral` / `mistral-vibe`)**,
+**Antigravity ACP**, **Antigravity OAuth**, **CommandCode OAuth**, and any provider plugin
+implementing `ProviderProfile.fetch_account_usage` — as a page (sidebar → *Quota Deck*) that
+opens on an **All profiles** multi-pane view, with a per-profile picker. Providers with no quota
+API get an explicit reason, never a fabricated bar. Quota windows only: no token counting or cost
+estimates.
 
 ## Disclosure
 
@@ -54,13 +56,14 @@ base with substantial new capabilities and tests:
 - **Per-profile singleflight** coalescing in the backend so concurrent refreshes never spawn
   duplicate CLI/HTTP probes;
 - **Side-by-side cache isolation** (`queryKey: [ID, ...]`) verified by unit tests;
-- Automated CI covering 22 Node rendering/isolation tests + 61 Python backend unit tests (surfaces,
-  plan cache, the 403 profile gate, the state.db activity read and the Copilot token fallback).
+- Automated CI covering 22 Node rendering/isolation tests + 81 Python backend unit tests (surfaces,
+  plan cache, the 403 profile gate, the state.db activity read, Copilot token fallback, local
+  provider normalization, placeholder guard, and dynamic plugin usage hooks).
 
 ## Checklist
 
 - [x] Owner-submitted (`trpamuk` owns the repository)
-- [ ] Public repository, released (tag `v1.2.1`), full 40-hex SHA pinned
+- [ ] Public repository, released (tag `v1.3.0`), full 40-hex SHA pinned
 - [x] Capabilities: none (no tools, hooks or middleware), `requires_env: []`
 - [x] `hermes plugins validate` passes
 - [ ] `python3 scripts/validate_plugin_catalog.py plugin-catalog/quota-deck.yaml` passes

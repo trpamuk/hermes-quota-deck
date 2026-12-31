@@ -92,6 +92,8 @@ _FALLBACK_LABELS = {
     "vibe-cli": "Mistral Vibe (CLI)",
     "mistral": "Mistral API",
     "antigravity-acp": "Antigravity ACP",
+    "antigravity-oauth": "Google Antigravity (OAuth)",
+    "commandcode-oauth": "CommandCode (OAuth)",
     # Catalog ids that have no profile in the provider registry, so
     # ``providers.list_providers()`` never returns them. They ARE reachable:
     # ``_normalize_provider`` turns ``openai`` into ``openai-api`` and real
@@ -126,7 +128,7 @@ _QUOTA_CAPABLE = frozenset({
     "anthropic", "openai-codex", "openrouter", "nous", "copilot",
     "opencode-go", "opencode-zen", "zai", "kimi-coding", "minimax", "deepseek",
     "claude-subscription-directsdk-experimental", "vibe-cli", "mistral",
-    "antigravity-acp",
+    "antigravity-acp", "antigravity-oauth", "commandcode-oauth",
 })
 
 _ENV_HINTS = {
@@ -149,6 +151,7 @@ _ENV_HINTS = {
     "nous": "NOUS_API_KEY",
     "mistral": "MISTRAL_API_KEY",
     "vibe-cli": "MISTRAL_VIBE_API_KEY",
+    "commandcode-oauth": "COMMANDCODE_CLI_TOKEN",
 }
 
 
@@ -389,14 +392,36 @@ def _provider_labels() -> dict[str, str]:
     return labels
 
 
+_PROVIDER_ALIASES = {
+    "openai": "openai-api",
+    "gemini-code-assist": "gemini",
+    "glm": "zai",
+    "moonshot": "kimi-coding",
+    # Local/community Mistral plugins:
+    # - ``mistral-acp`` (Mistral Vibe ACP) launches the local Mistral Vibe CLI over ACP ->
+    #   maps to the Vibe Code budget surface (``vibe-cli`` / ``vibe_budget``).
+    # - ``mistral-vibe`` sends direct HTTP calls to ``api.mistral.ai/v1`` ->
+    #   maps to the Mistral API budget surface (``mistral`` / ``api_budget``).
+    "mistral-acp": "vibe-cli",
+    "vibe-acp": "vibe-cli",
+    "mistral-vibe-acp": "vibe-cli",
+    "mistral-acp-native": "vibe-cli",
+    "mistral-vibe": "mistral",
+    "mistral-ai": "mistral",
+    # Aliases declared by Antigravity OAuth and CommandCode OAuth plugins.
+    "agy-oauth": "antigravity-oauth",
+    "google-antigravity": "antigravity-oauth",
+    "commandcode-alpha": "commandcode-oauth",
+}
+
+
 def _normalize_provider(raw: str) -> str:
     value = str(raw or "").strip().lower()
     if not value:
         return "unattributed"
     if value.startswith("custom:"):
         return "custom"
-    aliases = {"openai": "openai-api", "gemini-code-assist": "gemini", "glm": "zai", "moonshot": "kimi-coding"}
-    return aliases.get(value, value)
+    return _PROVIDER_ALIASES.get(value, value)
 
 
 def _active_providers(days: int = _ACTIVITY_WINDOW_DAYS) -> tuple[set[str], dict[str, float]]:
@@ -489,11 +514,30 @@ class _ProbeUnsupported(Exception):
     """Endpoint exists in the wild but not for this account — report plainly."""
 
 
+_PLACEHOLDER_API_KEYS = frozenset({"no-key-required", "aws-sdk"})
+
+
 def _runtime_key(provider: str) -> Optional[str]:
     try:
         runtime = _resolve_runtime_provider(provider)
-        key = str(runtime.get("api_key") or "").strip()
-        return key or None
+        if not isinstance(runtime, dict):
+            return None
+        # External-process providers without a pooled key hand back ``source="process"`` and
+        # ``api_key=<provider_id>`` as a placeholder (hermes_cli/auth.py); never send that as a Bearer token.
+        if str(runtime.get("source") or "").strip().lower() == "process":
+            return None
+        raw_key = runtime.get("api_key")
+        if callable(raw_key):
+            return None
+        key = str(raw_key or "").strip()
+        if not key:
+            return None
+        lowered = key.lower()
+        provider_slug = str(provider or "").strip().lower()
+        resolved_slug = str(runtime.get("provider") or "").strip().lower()
+        if lowered in _PLACEHOLDER_API_KEYS or lowered in {provider_slug, resolved_slug}:
+            return None
+        return key
     except Exception:  # noqa: BLE001 - missing creds are a normal state, not an error
         log.debug("runtime key resolution failed for %s", provider, exc_info=True)
         return None
@@ -539,12 +583,25 @@ def _serialize_snapshot(snapshot: Any) -> dict[str, Any]:
     }
 
 
-def _probe_standard(provider: str) -> dict[str, Any]:
+def _probe_standard(provider: str, *, missing_reason: Optional[str] = None) -> dict[str, Any]:
     from agent.account_usage import fetch_account_usage
 
-    snapshot = fetch_account_usage(provider)
+    errors: list[BaseException] = []
+    try:
+        snapshot = fetch_account_usage(provider, on_error=errors.append)
+    except TypeError:
+        snapshot = fetch_account_usage(provider)
     if snapshot is None:
-        return _unavailable("No credentials for this provider in this profile.", source="usage_api")
+        if errors and type(errors[-1]).__name__ != "UsageCredentialUnavailable":
+            return _unavailable(
+                f"Usage probe failed: {_describe_error(errors[-1])}",
+                source="usage_api",
+                error=True,
+            )
+        return _unavailable(
+            missing_reason or "No credentials for this provider in this profile.",
+            source="usage_api",
+        )
     return _serialize_snapshot(snapshot)
 
 
@@ -847,21 +904,27 @@ def _secret_key(env_name: str) -> Optional[str]:
 
 
 def _mistral_key(provider: str) -> Optional[str]:
-    """The provider's key: runtime resolution first, then the plugin's own env var.
+    """The provider's key: dedicated env/runtime first, then ``mistral-vibe`` fallback.
 
-    ``vibe-cli`` is served by the vibe-cli model-provider plugin and keeps its key in
-    ``MISTRAL_VIBE_API_KEY``; the plain ``mistral`` API profile resolves from its
-    credential pool. Both belong to the same Mistral organization, but they are two
-    separate subscriptions, so each gets its own card.
+    ``vibe-cli`` (and ``mistral-acp``) read ``vibe_budget``; ``mistral`` (and
+    ``mistral-vibe``) read ``api_budget``. Both belong to the same Mistral organization,
+    so on local installs where only the ``mistral-vibe`` plugin holds the real key (and
+    neither ``mistral`` nor ``vibe-cli`` exists in the provider registry), both surfaces
+    can fall back to ``mistral-vibe``'s real credential while keeping the two budget rows
+    strictly isolated. Placeholders from external-process providers (``mistral-acp``,
+    ``vibe-cli``) are rejected by ``_runtime_key`` and never used as Bearer tokens.
     """
-    # The plugin's own env var is authoritative for ``vibe-cli``: its runtime profile
-    # hands back a placeholder ("vibe-cli"), not the billing key, and a wrong key is a
-    # 401 on a card that should have worked. The plain ``mistral`` profile resolves from
-    # its credential pool, then falls back to the env var.
     if provider == "vibe-cli":
-        return _secret_key("MISTRAL_VIBE_API_KEY") or _runtime_key(provider)
-    key = _runtime_key(provider)
-    return key or _secret_key("MISTRAL_API_KEY")
+        return (
+            _secret_key("MISTRAL_VIBE_API_KEY")
+            or _runtime_key("vibe-cli")
+            or _runtime_key("mistral-vibe")
+        )
+    return (
+        _runtime_key("mistral")
+        or _secret_key("MISTRAL_API_KEY")
+        or _runtime_key("mistral-vibe")
+    )
 
 
 def _mistral_plan(provider: str, auth: dict[str, str]) -> Optional[str]:
@@ -1251,13 +1314,173 @@ _PROBES: dict[str, Callable[[], dict[str, Any]]] = {
     "vibe-cli": lambda: _probe_mistral_billing("vibe-cli"),
     "mistral": lambda: _probe_mistral_billing("mistral"),
     "antigravity-acp": _probe_antigravity_acp,
+    "antigravity-oauth": lambda: _probe_standard(
+        "antigravity-oauth",
+        missing_reason="Antigravity OAuth returned no quota data (not signed in, or plugin predates /usage hook).",
+    ),
+    "commandcode-oauth": lambda: _probe_standard("commandcode-oauth"),
 }
 
 
+def _plugin_usage_providers() -> dict[str, str]:
+    """Registered plugin providers that override ``ProviderProfile.fetch_account_usage``.
+
+    Returns ``{canonical_id: raw_profile_name}`` using only the public ``providers``
+    plugin API so community provider plugins with a ``/usage`` hook work automatically.
+    """
+    found: dict[str, str] = {}
+    try:
+        from providers import list_providers  # public plugin API
+        from providers.base import ProviderProfile  # public plugin API
+
+        base_hook = getattr(ProviderProfile, "fetch_account_usage", None)
+        for profile in list_providers():
+            raw = str(getattr(profile, "name", "") or "").strip()
+            if not raw:
+                continue
+            hook = getattr(type(profile), "fetch_account_usage", None)
+            if hook is not None and hook is not base_hook:
+                canonical = _normalize_provider(raw)
+                if canonical != "unattributed":
+                    found.setdefault(canonical, raw)
+    except Exception:  # noqa: BLE001 - registry/base unavailable in bare test environments
+        log.debug("plugin usage hook discovery unavailable", exc_info=True)
+    return found
+
+
+_NON_CREDENTIAL_ENV_SUFFIXES = ("_BASE_URL", "_URL")
+# User-installed plugins whose credentials live outside Hermes' auth.json / .env
+# (OS keyring, vendor CLI file, or local ACP sign-in) so presence in the profile's
+# user plugin layer or explicit selection in config.yaml is the only profile-scoped
+# signal before first usage.
+_USER_PLUGIN_AUTO_DISCOVER = frozenset({
+    "antigravity-oauth",
+    "commandcode-oauth",
+    "mistral-acp",
+})
+_CONFIG_CLI_PROVIDER_RAW = frozenset({
+    "antigravity-oauth", "agy-oauth", "google-antigravity",
+    "commandcode-oauth", "commandcode-alpha",
+    "mistral-acp", "vibe-acp", "mistral-vibe-acp", "mistral-acp-native",
+})
+
+
+def _config_providers(profile_home: Path) -> set[str]:
+    """Explicit CLI-backed / external-auth provider slugs active in ``config.yaml``.
+
+    API-key providers prove configuration via ``auth.json``, credential pools, or
+    profile secrets, so template defaults like a disabled ``moa`` block referencing
+    ``openrouter`` must not create ghost ``configured=True`` entries.
+    """
+    cfg_path = profile_home / "config.yaml"
+    if not cfg_path.is_file():
+        return set()
+    try:
+        from hermes_yaml import safe_load
+
+        with open(cfg_path, encoding="utf-8-sig") as fh:
+            cfg = safe_load(fh.read()) or {}
+    except Exception:  # noqa: BLE001 - unreadable config means no config-level providers
+        log.debug("could not read configured providers from %s", cfg_path, exc_info=True)
+        return set()
+    if not isinstance(cfg, dict):
+        return set()
+
+    raw_names: list[str] = []
+
+    def _take(slot: Any) -> None:
+        if isinstance(slot, str) and slot.strip():
+            raw_names.append(slot)
+        elif isinstance(slot, dict) and slot.get("enabled") is not False:
+            prov = slot.get("provider")
+            if isinstance(prov, str) and prov.strip():
+                raw_names.append(prov)
+
+    _take(cfg.get("model"))
+    fallbacks = cfg.get("fallback_providers")
+    if isinstance(fallbacks, list):
+        for entry in fallbacks:
+            _take(entry)
+    aux = cfg.get("auxiliary")
+    if isinstance(aux, dict):
+        for slot in aux.values():
+            _take(slot)
+    moa = cfg.get("moa")
+    if isinstance(moa, dict) and moa.get("enabled") is True:
+        def _take_moa(block: Any) -> None:
+            if not isinstance(block, dict) or block.get("enabled") is False:
+                return
+            for ref in block.get("reference_models") or ():
+                _take(ref)
+            _take(block.get("aggregator"))
+
+        _take_moa(moa)
+        presets = moa.get("presets")
+        if isinstance(presets, dict):
+            for preset in presets.values():
+                if isinstance(preset, dict) and preset.get("enabled") is True:
+                    _take_moa(preset)
+
+    found: set[str] = set()
+    for raw in raw_names:
+        lowered = str(raw or "").strip().lower()
+        if lowered not in _CONFIG_CLI_PROVIDER_RAW:
+            continue
+        canonical = _normalize_provider(lowered)
+        if canonical != "unattributed":
+            found.add(canonical)
+    return found
+
+
 def _configured_providers() -> set[str]:
-    """Providers with resolvable credentials in the bound profile — names only."""
+    """Providers with resolvable credentials in the bound profile — canonical ids only."""
     configured: set[str] = set()
-    for provider in _provider_labels():
+    labels = _provider_labels()
+    env_by_provider: dict[str, tuple[str, ...]] = {}
+
+    try:
+        import providers as providers_mod  # public plugin API
+
+        list_providers = getattr(providers_mod, "list_providers", None)
+        provider_source = getattr(providers_mod, "provider_source", None)
+        try:
+            from providers.base import ProviderProfile  # public plugin API
+
+            base_hook = getattr(ProviderProfile, "fetch_account_usage", None)
+        except Exception:  # noqa: BLE001
+            base_hook = None
+        if callable(list_providers):
+            for profile in list_providers():
+                raw_name = str(getattr(profile, "name", "") or "").strip()
+                if not raw_name:
+                    continue
+                raw_envs = getattr(profile, "env_vars", ()) or ()
+                cred_envs = tuple(
+                    str(v).strip() for v in raw_envs
+                    if isinstance(v, str) and v.strip()
+                    and not v.strip().upper().endswith(_NON_CREDENTIAL_ENV_SUFFIXES)
+                )
+                if cred_envs:
+                    env_by_provider[raw_name] = cred_envs
+                src = provider_source(raw_name) if callable(provider_source) else None
+                if src == "user" and raw_name not in {"antigravity-acp", "vibe-cli"}:
+                    hook = getattr(type(profile), "fetch_account_usage", None)
+                    has_usage_hook = base_hook is not None and hook is not None and hook is not base_hook
+                    auth_type = str(getattr(profile, "auth_type", "") or "").strip().lower()
+                    if raw_name in _USER_PLUGIN_AUTO_DISCOVER or (
+                        auth_type == "external_process" and has_usage_hook
+                    ):
+                        canonical = _normalize_provider(raw_name)
+                        if canonical != "unattributed":
+                            configured.add(canonical)
+    except Exception:  # noqa: BLE001 - registry unavailable in bare environments
+        log.debug("provider metadata inspection unavailable", exc_info=True)
+
+    candidates = set(labels) | set(_PROVIDER_ALIASES) | set(env_by_provider)
+    for provider in candidates:
+        canonical = _normalize_provider(provider)
+        if canonical == "unattributed":
+            continue
         try:
             from hermes_cli.auth import get_provider_auth_state
 
@@ -1265,7 +1488,7 @@ def _configured_providers() -> set[str]:
         except Exception:  # noqa: BLE001
             state = None
         if state:
-            configured.add(provider)
+            configured.add(canonical)
             continue
         try:
             from agent.credential_pool import read_credential_pool  # public plugin API
@@ -1275,24 +1498,33 @@ def _configured_providers() -> set[str]:
                 e for e in ((pool or {}).get(provider) or (pool or {}).get("entries") or []) if isinstance(e, dict)
             ]
             if entries:
-                configured.add(provider)
+                configured.add(canonical)
                 continue
         except Exception:  # noqa: BLE001
             log.debug("credential pool read failed for %s", provider, exc_info=True)
-        env_hint = _ENV_HINTS.get(provider)
-        if env_hint:
+        env_names: list[str] = []
+        hint = _ENV_HINTS.get(provider)
+        if hint:
+            env_names.append(hint)
+        for env_name in env_by_provider.get(provider, ()):
+            if env_name not in env_names:
+                env_names.append(env_name)
+        if env_names:
             try:
                 from agent.secret_scope import get_secret
 
-                if get_secret(env_hint):
-                    configured.add(provider)
+                if any(get_secret(env_name) for env_name in env_names):
+                    configured.add(canonical)
             except Exception:  # noqa: BLE001 — unscoped/unavailable means not configured
                 log.debug("secret lookup unavailable for %s", provider)
+
     try:
-        if _antigravity_is_configured(_hermes_home()):
+        profile_home = _hermes_home()
+        configured |= _config_providers(profile_home)
+        if _antigravity_is_configured(profile_home):
             configured.add("antigravity-acp")
     except Exception:  # noqa: BLE001 - unreadable config must not break other providers
-        log.debug("antigravity-acp configuration check failed", exc_info=True)
+        log.debug("profile config/antigravity configuration check failed", exc_info=True)
     return configured
 
 
@@ -1363,16 +1595,22 @@ def _surface_for(
 
 def _build_payload(home: Optional[Path], profile_name: Optional[str]) -> dict[str, Any]:
     started = time.time()
-    labels = _provider_labels()
+    labels = _run_in_home(home, _provider_labels)
+    plugin_hooks = _run_in_home(home, _plugin_usage_providers)
     active, last_seen = _run_in_home(home, _active_providers)
     configured = _run_in_home(home, _configured_providers)
 
-    targets = sorted((active | configured) & _QUOTA_CAPABLE)
+    quota_capable_ids = _QUOTA_CAPABLE | set(plugin_hooks)
+    targets = sorted((active | configured) & quota_capable_ids)
     probes: dict[str, dict[str, Any]] = {}
     if targets:
         with ThreadPoolExecutor(max_workers=min(_MAX_WORKERS, len(targets))) as pool:
             futures = {
-                pool.submit(_run_in_home, home, _PROBES[pid]): pid
+                pool.submit(
+                    _run_in_home,
+                    home,
+                    _PROBES.get(pid) or (lambda raw=plugin_hooks[pid]: _probe_standard(raw)),
+                ): pid
                 for pid in targets
             }
             for future in as_completed(futures):
@@ -1390,7 +1628,7 @@ def _build_payload(home: Optional[Path], profile_name: Optional[str]) -> dict[st
             else "Provider not in the Hermes catalog.",
             source="none",
         )
-        quota_capable = pid in _QUOTA_CAPABLE
+        quota_capable = pid in quota_capable_ids
         providers.append({
             "id": pid,
             "label": labels.get(pid, pid.replace("-", " ").title()),

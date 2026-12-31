@@ -19,9 +19,10 @@ and never serialized.
   `jsx()` calls, imports only from `@hermes/plugin-sdk`, `react`, `react/jsx-runtime`.
   Hermes copies it to `desktop-plugins/<id>/`.
 - `desktop/plugin.test.mjs` — node rendering & cache-isolation tests against SDK/React stubs.
-- `tests/` — Python backend unit tests, five files (`test_mistral_budgets.py`,
-  `test_antigravity_acp.py`, `test_surfaces.py`, `test_plan_cache.py`, `test_backend_gaps.py`;
-  58 tests), stubbing `fastapi`/`httpx` so they run without runtime deps or live accounts.
+- `tests/` — Python backend unit tests, six files (`test_mistral_budgets.py`,
+  `test_antigravity_acp.py`, `test_surfaces.py`, `test_plan_cache.py`, `test_backend_gaps.py`,
+  `test_provider_compat.py`; 81 tests), stubbing `fastapi`/`httpx` so they run without runtime
+  deps or live accounts.
 - `SPEC.md` — the v1.1 contract (surfaces, worst-window hero, plan cache); amend it before changing
   what the page promises.
 - `catalog/` — Hermes plugin-catalog submission template (`quota-deck.yaml`, `PR-body.md`).

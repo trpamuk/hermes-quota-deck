@@ -7,6 +7,47 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.3.0] - 2026-12-31
+
+Local/community provider compatibility and automatic plugin `/usage` hook discovery (fixes #1).
+
+### Added
+
+- **Local/community provider compatibility & dynamic plugin `/usage` discovery (Issue #1):**
+  - First-class label, capability, env hint (`COMMANDCODE_CLI_TOKEN`), and `/usage` hook probe
+    support for `antigravity-oauth` and `commandcode-oauth`, without collapsing `antigravity-oauth`
+    into `antigravity-acp`.
+  - Automatic discovery of any registered `ProviderProfile` subclass overriding
+    `fetch_account_usage` via the public `providers` / `providers.base` APIs.
+  - Provider ID normalization for local Mistral plugins (`mistral-acp` → `vibe-cli` / `vibe_budget`;
+    `mistral-vibe` → `mistral` / `api_budget`), keeping both Mistral budget cards separate while
+    falling back to `mistral-vibe`'s real runtime credential when dedicated `mistral`/`vibe-cli`
+    keys are absent.
+  - Profile-scoped discovery of user-installed CLI-backed plugins (`antigravity-oauth`,
+    `commandcode-oauth`, `mistral-acp`), plugin `env_vars` (skipping URL-only vars), and active
+    `config.yaml` CLI provider selections.
+
+### Fixed
+
+- **Never treat external-process placeholders as Bearer tokens.** `_runtime_key` now rejects
+  `source="process"` runtimes, keys matching the provider slug (e.g. `"mistral-acp"`,
+  `"vibe-cli"`), and keyless placeholders (`"no-key-required"`, `"aws-sdk"`).
+- **Surface fail-open plugin `/usage` hook errors.** `_probe_standard` passes `on_error` to
+  `fetch_account_usage` so transport/HTTP failures land on the `attention` surface with wire-safe
+  class/status text only, while missing-credential errors (`UsageCredentialUnavailable`) stay
+  non-error `none`.
+- **Bind profile home for provider labels and plugin hooks.** `_build_payload` now runs
+  `_provider_labels` and `_plugin_usage_providers` inside `_run_in_home`, and
+  `_configured_providers` normalizes raw ids so local pool entries never create duplicate unmapped
+  rows.
+
+### Tests
+
+- `python3 -m unittest discover -s tests` → **81 tests** (61 before: 20 new tests in
+  `tests/test_provider_compat.py` covering normalization, placeholder rejection, Mistral fallback,
+  `antigravity-oauth`/`commandcode-oauth`, dynamic plugin hooks, and configured-provider discovery).
+- `node --experimental-vm-modules --test desktop/plugin.test.mjs` → **22 tests**, unchanged.
+
 ## [1.2.1] - 2026-12-27
 
 Compatibility fix for Hermes v1.1.1.
