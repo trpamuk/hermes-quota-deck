@@ -39,8 +39,18 @@ view, with a per-profile picker to drill into one profile.
   and a button that turns the filter off — never a blank page. The choice is remembered as the
   fourth plugin-scoped preference (`critical-only-v1`) and is written **only** when you press the
   toggle: the default off page writes nothing.
+- **Runway.** A card says whether the window will survive until its reset. The page already
+  re-reads `/usage` every 120 s while it is open, so each successful read is also one sample
+  `{t, remaining_percent}` per provider window in an in-memory ring (key = profile + provider id +
+  window label + `reset_at`; at most 48 samples per key, nothing older than 6 h, and a re-render of
+  the same payload inside 30 s adds nothing). The pace is the drop between the oldest and newest
+  sample of the **current** window, and the line appears only with real evidence — two samples, a
+  span of 5 min or more, a drop above 0.5 pp, a numeric reading and a `reset_at` in the future.
+  Runs dry before the reset: `Runway: out in 3h 20m — before it resets (in 4h)`; otherwise
+  `Runway: lasts until reset at this pace`. No evidence, no line — never a fabricated forecast and
+  never an empty placeholder. The hero keeps its own number; the runway only reads the same window.
 - **Colours** follow the remaining percentage as displayed: **0% red, 1–30% orange, above 30%
-  green**, on percentages and bars.
+  green**, on percentages and bars. The runway line takes the tone of the window it talks about.
 - **Default view.** The page opens on **All profiles**; picking a single profile is remembered for
   the next session. The All view closes by itself when fewer than two profiles have the plugin
   enabled, because there is nothing to stack.
@@ -158,9 +168,11 @@ backend.
 ## Privacy & Security Disclosure
 
 - **Read-only:** nothing is written except an in-memory 60 s per-profile cache, a 30-minute
-  in-memory Mistral plan cache (profile+provider), and four plugin-scoped UI preferences
-  (`hidden-providers-v1`, `selected-profile-v1`, `view-mode-v1`, `critical-only-v1`). Only the
-  preferences you actually change are written — a default page stores nothing.
+  in-memory Mistral plan cache (profile+provider), the in-memory runway sample ring (module-level,
+  page lifetime only, never persisted, never sent anywhere — see **Runway** above), and four
+  plugin-scoped UI preferences (`hidden-providers-v1`, `selected-profile-v1`, `view-mode-v1`,
+  `critical-only-v1`). Only the preferences you actually change are written — a default page
+  stores nothing.
 - **In-process credentials:** secrets are resolved through Hermes' scoped APIs (`get_secret` /
   Hermes resolvers) and never serialized to the UI. Wire errors expose only class name / HTTP
   status — never exception text or subprocess stderr.
