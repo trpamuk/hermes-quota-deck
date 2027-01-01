@@ -3,6 +3,11 @@
 > **Status after `1.2.0`:** S1–S6 all shipped in `1.1.0`. `1.2.0` retired the status-bar chip and
 > the per-card **pin** that fed it, and made **All profiles** the default view (see `CHANGELOG.md`).
 > Everything else below — the worst-window hero above all — still describes the shipped behaviour.
+>
+> **v1.5 scope (S8–S10, added 2027-01-01, not yet shipped):** the page becomes answerable at a glance
+> — a failing provider leads the grid instead of hiding at its end, a **Critical only** filter cuts the
+> page down to what is running out, and a **runway** line says whether the window will survive until
+> its reset. S1–S7 stay normative; S8–S10 add to them and change nothing they promise.
 
 The normative contract for v1.1. An implementation must match it exactly; the tests measure it.
 No new dependencies, no `npm install`, no token counting / cost estimates, never fabricate a bar.
@@ -105,11 +110,71 @@ grows; tests run with no runtime dependencies and no live accounts.
 **Acceptance:** `hermes plugins validate .` still ends `Validation passed.` and the
 `private core imports` warning list is strictly shorter.
 
+### S8 — Grid order: failure first, then the tightest window
+
+- The one grid (`quota` + `attention`) renders in urgency order, not payload order: **attention cards
+  first**, then quota cards by their binding (worst) window's `remaining_percent` **ascending**.
+- Ties keep payload order (a stable sort, never an arbitrary shuffle).
+- Order is computed over the whole provider list and the Hidden toggle only decides visibility, so
+  hiding one card never reorders the rest.
+- The balance strip, the `No live quota` list and `N tracked` are untouched.
+
+**Acceptance:** JS test with payload `[healthy 90, depleted 5, attention]` → the grid's `data-surface`
+order is `['attention', 'quota', 'quota']` and the heroes read `['5%', '90%']`; a two-provider tie keeps
+payload order; hiding the depleted card leaves the remaining cards in the same relative order.
+
+### S9 — Critical only filter
+
+- The header gains a **Critical only** toggle beside Hidden. While it is on the page shows only what is
+  in trouble: quota cards whose binding window is inside the orange band (`Math.round(remaining) <= 30`,
+  the exact `toneFor` boundary the colours use) plus **every** attention card — a failing provider is
+  critical by definition. Balance rows and the `No live quota` list are hidden meanwhile.
+- `N tracked` still counts every non-hidden tracked provider (S2: a failing provider never shrinks the
+  count); the status line gains a trailing ` · critical only`.
+- Nothing critical → an empty state (`Nothing is below 30%.`) with a button that turns the filter off,
+  never a blank page.
+- The choice is a fourth plugin-scoped UI preference (`critical-only-v1`), written **only** when the
+  user toggles it; the default off state writes nothing (the existing "the default view writes no
+  preference" assertions stay green).
+
+**Acceptance:** JS tests — with `[90, 5, attention, balance, none]` the toggle leaves the 5% card and
+the attention card only (90% card, balance row and no-quota row absent) and the status reads
+`N tracked · critical only`; toggling back restores every surface; a first render adds no new storage
+key; with nothing critical the empty state renders and its button restores the full page.
+
+### S10 — Runway: will the window survive until its reset?
+
+- **In memory only.** The page already re-reads `/usage` every 120 s while it is open; each successful
+  read appends one sample `{t, remaining_percent}` for every provider window to a module-level ring
+  (key = provider id + window label + `reset_at`; at most 48 samples per key, nothing older than 6 h;
+  a repeated render of the same payload adds nothing — skip when the last sample is under 30 s old).
+  No new network call, no persistence, no daemon, no telemetry.
+- **Estimate only with evidence.** The rate is the drop between the oldest and newest sample of the
+  current window, and the line renders only when all of these hold: at least two samples, a span of
+  **≥ 5 min**, a drop of **> 0.5 pp**, a numeric `remaining_percent`, and a `reset_at` in the future.
+  Otherwise there is no line at all — never a fabricated forecast.
+- **Copy.** Runs dry before the reset: `Runway: out in 3h 20m — before it resets (in 4h)`; otherwise
+  `Runway: lasts until reset at this pace`. The tone follows the S1 colour rules of the binding window.
+- The hero is unchanged (S1): the runway reads the same binding window and never replaces its number.
+- Disclosure stays true: the README privacy section names this in-memory sample ring as the fourth
+  thing the plugin keeps.
+
+**Acceptance:** JS tests with a controllable clock — two samples 40 min apart with a 6 pp drop,
+`remaining` 28.82 and a reset 4 h out render the `out in … before it resets` copy; two samples 3 min
+apart render no runway line; samples whose `reset_at` changed render no line; a window without
+`reset_at` renders no line; a single render (one sample) renders no line and no empty placeholder.
+
 ## Release hygiene
 
 - Version `1.1.0` in `plugin.yaml` **and** `dashboard/manifest.json`.
 - `CHANGELOG.md` `## [1.1.0]` entry with the real test counts.
 - README/AGENTS claims match the code: test counts, surfaces, surface field.
+
+For **v1.5.0** the same three places carry `1.5.0` in one commit (`scripts/check_version_sync.py`),
+the CHANGELOG entry names S8–S10 with the real test counts, and the README documents the new ordering,
+the **Critical only** toggle and the runway line — including the fourth plugin-scoped UI preference.
+`catalog/quota-deck.yaml` and `catalog/PR-body.md` are re-pinned to the release commit by the manager
+after the tag, never by the card.
 
 ## Verify — all must pass before review
 
