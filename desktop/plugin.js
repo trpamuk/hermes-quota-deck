@@ -74,6 +74,20 @@ const $allProfiles = atom(true)
 // survives a restart. Unset (first run) means All profiles.
 const VIEW_KEY = 'view-mode-v1'
 
+// The user's own card order, per profile — plugin-scoped (SPEC S11). Shaped
+// `{ "<profile key>": ["<provider id>", …] }` where the profile key is the same
+// `usageKey(profile)` the page already uses for `/usage`. Written **only** on a
+// drag, a keyboard move or a reset; a first render leaves storage untouched.
+const CARD_ORDER_KEY = 'card-order-v1'
+const $cardOrder = atom({})
+
+// The drag in flight, module level on purpose (the `pendingRefreshes` pattern):
+// the test harness renders once and calls onDragStart → onDragOver → onDrop by
+// hand, so the hand-off between those three handlers cannot live in React state,
+// and the decision is made from the two provider ids alone — never from
+// getBoundingClientRect or any other real-DOM API.
+let draggedCard = null
+
 function persistHidden(ids) {
   $hidden.set(ids)
   try {
@@ -574,6 +588,119 @@ function orderByUrgency(providers) {
     .map(entry => entry.provider)
 }
 
+// ---------------------------------------------------------- card order (S11)
+
+/** The stored preference, defensively copied: a malformed value is ignored, never repaired in storage. */
+function cardOrderMap() {
+  const value = $cardOrder.get()
+  return value && typeof value === 'object' && !Array.isArray(value) ? value : {}
+}
+
+function savedOrderFor(profileKey) {
+  const list = cardOrderMap()[profileKey]
+  return Array.isArray(list) ? list.filter(id => typeof id === 'string') : []
+}
+
+function persistCardOrder(map) {
+  $cardOrder.set(map)
+  try {
+    storage?.set(CARD_ORDER_KEY, map)
+  } catch {
+    /* the in-memory order still applies when storage is unavailable */
+  }
+}
+
+/** Only the grid's own cards take part: balance rows and the no-quota list keep their place. */
+function onGridSurface(provider) {
+  const surface = surfaceOf(provider)
+  return surface === 'quota' || surface === 'attention'
+}
+
+/**
+ * The order the pane renders in: the saved list works as a **prefix**, and every
+ * provider it does not name is appended in urgency order (SPEC S11) — a provider
+ * added after the user arranged the grid shows up at the end, never vanishes.
+ */
+function applySavedOrder(providers, profileKey) {
+  const saved = savedOrderFor(profileKey)
+  if (!saved.length) return providers
+  const byId = new Map(providers.map(provider => [provider.id, provider]))
+  const result = []
+  for (const id of saved) {
+    const provider = byId.get(id)
+    if (!provider) continue
+    result.push(provider)
+    byId.delete(id)
+  }
+  for (const provider of providers) {
+    if (byId.delete(provider.id)) result.push(provider)
+  }
+  return result
+}
+
+/** The pane's whole grid order — hidden and Critical-only filtering never enters this. */
+function gridOrderFor(providers, profileKey) {
+  return applySavedOrder(orderByUrgency(providers).filter(onGridSurface), profileKey)
+}
+
+function writeCardOrder(profileKey, ids) {
+  persistCardOrder({ ...cardOrderMap(), [profileKey]: ids })
+}
+
+/** One click back to S8: drop this profile's entry and nothing else (SPEC S11). */
+function resetCardOrder(profileKey) {
+  const map = cardOrderMap()
+  if (!Object.hasOwn(map, profileKey)) return
+  const next = { ...map }
+  delete next[profileKey]
+  persistCardOrder(next)
+}
+
+function beginCardDrag(profileKey, providerId) {
+  draggedCard = { profileKey, providerId }
+}
+
+function endCardDrag() {
+  draggedCard = null
+}
+
+/** Drop `providerId` onto `targetId`: the dragged card takes the target's position. */
+function dropCardOn(profileKey, targetId, providers) {
+  const drag = draggedCard
+  if (!drag || drag.profileKey !== profileKey || drag.providerId === targetId) return false
+  const ids = gridOrderFor(providers, profileKey).map(provider => provider.id)
+  const from = ids.indexOf(drag.providerId)
+  const to = ids.indexOf(targetId)
+  if (from < 0 || to < 0) return false
+  ids.splice(from, 1)
+  ids.splice(to, 0, drag.providerId)
+  writeCardOrder(profileKey, ids)
+  endCardDrag()
+  return true
+}
+
+/** Keyboard path: one position per press, clamped at the ends, same write as a drop. */
+function moveCardBy(profileKey, providerId, delta, providers) {
+  const ids = gridOrderFor(providers, profileKey).map(provider => provider.id)
+  const from = ids.indexOf(providerId)
+  if (from < 0) return false
+  const to = Math.max(0, Math.min(ids.length - 1, from + delta))
+  if (to === from) return false
+  ids.splice(from, 1)
+  ids.splice(to, 0, providerId)
+  writeCardOrder(profileKey, ids)
+  return true
+}
+
+/** Does this pane actually differ from S8? An entry that already spells urgency order is not a custom order. */
+function hasCustomOrder(providers, profileKey) {
+  if (!savedOrderFor(profileKey).length) return false
+  const urgency = orderByUrgency(providers).filter(onGridSurface)
+  if (!urgency.length) return false
+  const applied = applySavedOrder(urgency, profileKey)
+  return applied.map(provider => provider.id).join('\u0000') !== urgency.map(provider => provider.id).join('\u0000')
+}
+
 /** Why a provider has no live quota: its reason, else its details, else a plain note. */
 function noQuotaReason(provider) {
   const reason = provider.quota?.unavailable_reason
@@ -605,6 +732,63 @@ function IconButton({ title, label, icon, glyph, onClick, active }) {
     },
     children: glyph || jsx(Codicon, { name: icon })
   })
+}
+
+// The grip on a card header (SPEC S11): the ONLY draggable element, so text
+// selection, `Details` and the hide button keep working untouched. It is a real
+// button so it is focusable and the keyboard path (← →) has an owner.
+const HANDLE_CLASS =
+  'grid size-5 shrink-0 cursor-grab place-items-center rounded-[5px] border border-(--ui-stroke-secondary) text-(--ui-text-quaternary) hover:bg-(--ui-bg-tertiary) hover:text-(--ui-text-secondary) focus-visible:text-(--ui-text-primary) active:cursor-grabbing'
+
+function ReorderHandle({ provider, profileKey, providers }) {
+  return jsx('button', {
+    type: 'button',
+    draggable: true,
+    'aria-label': `Reorder ${provider.label}`,
+    title: 'Drag onto another card, or press ← / → to move',
+    className: HANDLE_CLASS,
+    onDragStart: event => {
+      event?.stopPropagation?.()
+      beginCardDrag(profileKey, provider.id)
+      const transfer = event?.dataTransfer
+      if (transfer) {
+        try {
+          transfer.effectAllowed = 'move'
+          transfer.setData('text/plain', provider.id)
+        } catch {
+          /* the module-level drag state already carries the decision */
+        }
+      }
+    },
+    onDragEnd: () => endCardDrag(),
+    onKeyDown: event => {
+      const key = event?.key
+      const delta = key === 'ArrowLeft' ? -1 : key === 'ArrowRight' ? 1 : 0
+      if (!delta) return
+      event?.preventDefault?.()
+      event?.stopPropagation?.()
+      moveCardBy(profileKey, provider.id, delta, providers)
+    },
+    // The theme's own grip codicon: no extra dependency, and the handle carries
+    // no text of its own (its accessible name is the aria-label above).
+    children: jsx(Codicon, { name: 'gripper' })
+  })
+}
+
+// The card itself is the drop zone (never the whole grid): the drop handler
+// knows its own provider id, so the move is decided from the two ids alone.
+function dropTargetProps(provider, profileKey, providers) {
+  return {
+    onDragOver: event => {
+      event?.preventDefault?.()
+      event?.stopPropagation?.()
+    },
+    onDrop: event => {
+      event?.preventDefault?.()
+      event?.stopPropagation?.()
+      dropCardOn(profileKey, provider.id, providers)
+    }
+  }
 }
 
 function HideButton({ provider, isHidden }) {
@@ -666,7 +850,7 @@ function QuotaWindow({ window, tz }) {
   })
 }
 
-function ProviderCard({ provider, isHidden, tz, profileKey }) {
+function ProviderCard({ provider, isHidden, tz, profileKey, providers }) {
   const windows = provider.quota?.windows || []
   const details = provider.quota?.details || []
   // The big number and its label suffix read the binding (worst) window.
@@ -680,10 +864,12 @@ function ProviderCard({ provider, isHidden, tz, profileKey }) {
     'data-surface': 'quota',
     className: 'group flex flex-col gap-3.5 rounded-[10px] border border-(--ui-stroke-secondary) p-4',
     style: { background: 'var(--ui-bg-card)' },
+    ...dropTargetProps(provider, profileKey, providers),
     children: [
       jsxs('div', {
         className: 'flex items-center gap-2',
         children: [
+          jsx(ReorderHandle, { provider, profileKey, providers }),
           jsx('span', { className: 'text-[0.8125rem] font-semibold', style: isHidden ? DIM_STYLE : undefined, children: provider.label }),
           plan ? jsx('span', { className: 'text-[0.6875rem] text-(--ui-text-tertiary)', style: isHidden ? DIM_STYLE : undefined, children: plan }) : null,
           jsx('span', { className: 'flex-1' }),
@@ -740,7 +926,7 @@ function ProviderCard({ provider, isHidden, tz, profileKey }) {
 
 /** A failing provider keeps its place in the grid and shouts (SPEC S2). Only the
  *  reason class travels on the wire, never exception text or stderr. */
-function AttentionCard({ provider, isHidden, tz }) {
+function AttentionCard({ provider, isHidden, tz, profileKey, providers }) {
   const reason = provider.quota?.unavailable_reason || 'No quota data reported.'
   // Auth/credential failures are red; a plain transport or timeout failure is amber.
   const severe = /\b(401|403)\b|auth|credential|expired|rejected|signed in/i.test(reason)
@@ -750,10 +936,12 @@ function AttentionCard({ provider, isHidden, tz }) {
     'data-surface': 'attention',
     className: 'group flex flex-col gap-2 rounded-[10px] border p-4',
     style: { background: 'var(--ui-bg-card)', borderColor: accent },
+    ...dropTargetProps(provider, profileKey, providers),
     children: [
       jsxs('div', {
         className: 'flex items-center gap-2',
         children: [
+          jsx(ReorderHandle, { provider, profileKey, providers }),
           jsx('span', { className: 'text-[0.8125rem] font-semibold', style: isHidden ? DIM_STYLE : undefined, children: provider.label }),
           plan ? jsx('span', { className: 'text-[0.6875rem] text-(--ui-text-tertiary)', children: plan }) : null,
           jsx('span', { className: 'flex-1' }),
@@ -826,7 +1014,7 @@ function ProfilePicker({ profiles, value, onSelect }) {
   })
 }
 
-function PageHeader({ profiles, profile, setProfile, isFetching, onRefresh, status, hiddenCount, showHidden, setShowHidden, criticalOnly, setCriticalOnly }) {
+function PageHeader({ profiles, profile, setProfile, isFetching, onRefresh, status, hiddenCount, showHidden, setShowHidden, criticalOnly, setCriticalOnly, customOrder, onResetOrder }) {
   return jsxs('div', {
     className: 'flex flex-wrap items-center gap-3',
     // Windows/Linux: Hermes draws the window buttons over the top-right corner of the page.
@@ -834,6 +1022,19 @@ function PageHeader({ profiles, profile, setProfile, isFetching, onRefresh, stat
     children: [
       jsx('span', { className: 'text-[0.9375rem] font-semibold', children: 'Quota Deck' }),
       jsx('span', { className: 'text-xs text-(--ui-text-tertiary)', children: status || '' }),
+      // One click back to S8 (SPEC S11): drawn only while this profile really
+      // carries a custom order, and it drops only that profile's entry.
+      customOrder
+        ? jsx(Button, {
+            variant: 'text',
+            title: 'Return this profile to urgency order',
+            onClick: () => {
+              haptic('tap')
+              onResetOrder()
+            },
+            children: 'Urgency order'
+          })
+        : null,
       jsx('span', { className: 'flex-1' }),
       // The filter sits beside Hidden: both narrow the page, the filter to what is
       // in trouble (SPEC S9). Off by default; only a press writes the preference.
@@ -887,8 +1088,10 @@ function PageHeader({ profiles, profile, setProfile, isFetching, onRefresh, stat
 
 function providerListNodes({ providers, hiddenIds, tz, showHidden, criticalOnly, setCriticalOnly, profileKey }) {
   // Urgency order is computed over the whole provider list, so the Hidden toggle
-  // only decides visibility and never reorders what is left (SPEC S8).
-  const ordered = orderByUrgency(providers)
+  // only decides visibility and never reorders what is left (SPEC S8). The user's
+  // saved order (SPEC S11) is applied as a prefix over that same whole list, so
+  // neither Hidden nor Critical only can rewrite it.
+  const ordered = applySavedOrder(orderByUrgency(providers), profileKey)
   const visible = ordered.filter(provider => !hiddenIds.includes(provider.id))
   const hiddenProviders = ordered.filter(provider => hiddenIds.includes(provider.id))
   // Hidden providers keep their normal place (dimmed) while the toggle is on.
@@ -919,9 +1122,9 @@ function providerListNodes({ providers, hiddenIds, tz, showHidden, criticalOnly,
           children: grid.map(provider => {
             const isHidden = isHiddenId(provider)
             if (surfaceOf(provider) === 'attention') {
-              return jsx(AttentionCard, { provider, isHidden, tz }, provider.id)
+              return jsx(AttentionCard, { provider, isHidden, tz, profileKey, providers }, provider.id)
             }
-            return jsx(ProviderCard, { provider, isHidden, tz, profileKey }, provider.id)
+            return jsx(ProviderCard, { provider, isHidden, tz, profileKey, providers }, provider.id)
           })
         }, 'tracked')
       : null,
@@ -987,6 +1190,10 @@ function SingleUsagePage({ selected, profiles, server, hiddenIds, showHidden, se
   // `N tracked` counts every non-hidden tracked provider whether or not the
   // filter is on (SPEC S2/S9: the filter narrows the page, never the count).
   const trackedCount = allProviders.filter(provider => !hiddenIds.includes(provider.id) && isTracked(provider)).length
+  // The single-profile view offers the same way back, in the page header
+  // (SPEC S11). Reading the atom here also re-renders after a drag.
+  const customOrder = hasCustomOrder(allProviders, profileKey)
+  useValue($cardOrder)
   const updated = fmtClock(data?.generated_at, tz)
   const status = data
     ? [
@@ -1013,6 +1220,8 @@ function SingleUsagePage({ selected, profiles, server, hiddenIds, showHidden, se
     setShowHidden,
     criticalOnly,
     setCriticalOnly,
+    customOrder,
+    onResetOrder: () => resetCardOrder(profileKey),
     status
   })
 
@@ -1101,6 +1310,10 @@ function ProfileUsagePane({ row, selected, hiddenIds, showHidden, refetchers, cr
   const tz = data?.timezone || ''
   const allProviders = data?.providers || []
   const trackedCount = allProviders.filter(provider => !hiddenIds.includes(provider.id) && isTracked(provider)).length
+  // Only a saved order that actually differs from S8 offers the way back
+  // (SPEC S11); subscribing here also re-renders the pane after a drag.
+  useValue($cardOrder)
+  const customOrder = hasCustomOrder(allProviders, profileKey)
   const updated = fmtClock(data?.generated_at, tz)
   const name = profileLabel(row)
   const status = data
@@ -1143,9 +1356,24 @@ function ProfileUsagePane({ row, selected, hiddenIds, showHidden, refetchers, cr
     className: 'flex flex-col gap-3 rounded-[10px] border border-(--ui-stroke-secondary) p-3',
     style: { background: 'var(--ui-bg-card)' },
     children: [
-      jsx('div', {
-        className: 'text-xs font-medium text-(--ui-text-tertiary)',
-        children: status
+      jsxs('div', {
+        className: 'flex flex-wrap items-center gap-2 text-xs font-medium text-(--ui-text-tertiary)',
+        children: [
+          jsx('span', { children: status }),
+          // This pane's own order, never the shared page order (SPEC S11): the
+          // button drops only this profile's entry.
+          customOrder
+            ? jsx(Button, {
+                variant: 'text',
+                title: `Return ${row.name} to urgency order`,
+                onClick: () => {
+                  haptic('tap')
+                  resetCardOrder(profileKey)
+                },
+                children: 'Urgency order'
+              }, 'reset-order')
+            : null
+        ]
       }),
       ...body
     ]
@@ -1252,6 +1480,20 @@ export default {
       if (storage?.get(CRITICAL_KEY, false) === true) $criticalOnly.set(true)
     } catch {
       /* fall through to the default (filter off) */
+    }
+    try {
+      // The saved card order is read-only here: a profile with no entry keeps
+      // S8's urgency order and nothing is written back (SPEC S11).
+      const savedOrder = storage?.get(CARD_ORDER_KEY, {})
+      if (savedOrder && typeof savedOrder === 'object' && !Array.isArray(savedOrder)) {
+        const clean = {}
+        for (const [key, list] of Object.entries(savedOrder)) {
+          if (Array.isArray(list)) clean[key] = list.filter(value => typeof value === 'string')
+        }
+        $cardOrder.set(clean)
+      }
+    } catch {
+      /* fall through to urgency order */
     }
     try {
       const savedProfile = storage?.get(PROFILE_KEY, '')

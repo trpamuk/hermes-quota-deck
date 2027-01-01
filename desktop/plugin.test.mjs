@@ -788,7 +788,10 @@ const surfacesOf = tree => {
 // Card order, read from the rendered cards themselves (the label is first text).
 const cardOrder = tree => {
   const grid = gridOf(tree)
-  return grid.length ? grid[0].props.children.map(card => textOf(card).split(' | ')[0]) : []
+  // Array.from keeps the result in this realm: after a saved order (S11) the grid
+  // children array is built inside the vm context, and deepStrictEqual compares
+  // prototypes, not just contents.
+  return grid.length ? Array.from(grid[0].props.children, card => textOf(card).split(' | ')[0]) : []
 }
 const heroes = tree => findAll(tree, n => n.props?.style?.fontSize === 30).map(n => n.props.children)
 // The filter button is the only Button carrying an aria-pressed state.
@@ -1029,4 +1032,203 @@ test('S10: re-rendering the same payload inside 30 s adds no sample, so the pace
   clock.set('2030-01-15T08:41:00Z')
   const after = harness.renderPage()
   assert.equal(runwayText(after), 'Runway: out in 4m — before it resets (in 3h 59m)')
+})
+
+// ------------------------------------------- v1.6 S11 cards are yours to arrange
+
+// The drag/keyboard events are plain objects on purpose: the plugin must decide
+// from the two provider ids alone, never from getBoundingClientRect or any other
+// real-DOM API (SPEC S11). Values that come out of the vm realm are normalised
+// through JSON before comparison, because deepStrictEqual compares prototypes.
+const norm = value => JSON.parse(JSON.stringify(value))
+const dragEvent = () => ({
+  preventDefault() {},
+  stopPropagation() {},
+  dataTransfer: { effectAllowed: '', setData() {}, getData() { return '' } }
+})
+const keyEvent = key => ({ key, preventDefault() {}, stopPropagation() {} })
+// The grid's own cards, in render order — the cards are the drop zones.
+const cardNodes = tree => {
+  const grid = gridOf(tree)
+  return grid.length ? Array.from(findAll(grid[0], n => n.props?.['data-surface'])) : []
+}
+const handleByLabel = (tree, label) =>
+  findAll(tree, n => n.type === 'button' && n.props?.['aria-label'] === `Reorder ${label}`)[0]
+const allHandles = tree =>
+  findAll(tree, n => n.type === 'button' && /^Reorder /.test(String(n.props?.['aria-label'] || '')))
+const resetOrderButton = tree =>
+  findAll(tree, n => n.type === 'Button' && n.props?.children === 'Urgency order')
+const cardOrderWrites = harness => harness.storageSets.filter(([key]) => key === 'card-order-v1')
+const lastOrderWrite = harness => norm(harness.storageSets.at(-1))
+
+test('S11(a): with no saved order the grid is exactly S8 and the render writes no key', async () => {
+  const harness = await pageHarness({ data: mixedPayload() }, single(), { data: { profiles: profileRows() } })
+  const tree = harness.renderPage()
+  // Exactly S8's urgency order: attention first, then the tightest window.
+  assert.deepEqual(cardOrder(tree), ['Boom', 'Depleted', 'Healthy'])
+  assert.deepEqual(surfacesOf(tree), ['attention', 'quota', 'quota'])
+  // A first render writes nothing at all — no order, no repair.
+  assert.deepEqual(harness.storageSets, [])
+  assert.deepEqual(cardOrderWrites(harness), [])
+
+  // One handle per card, in card order, and the handle is the only draggable thing.
+  const handles = allHandles(tree)
+  assert.deepEqual(handles.map(n => n.props['aria-label']),
+    ['Reorder Boom', 'Reorder Depleted', 'Reorder Healthy'])
+  assert.deepEqual(handles.map(n => n.props.draggable), [true, true, true])
+  assert.equal(findAll(tree, n => n.props?.draggable === true).length, 3)
+  // The order IS urgency order, so there is no way back to offer.
+  assert.equal(resetOrderButton(tree).length, 0)
+})
+
+test('S11(b): dropping the third card onto the first puts it in that position and persists it', async () => {
+  const harness = await pageHarness({ data: mixedPayload() }, single(), { data: { profiles: profileRows() } })
+  const tree = harness.renderPage()
+  const dragged = handleByLabel(tree, 'Healthy')
+  assert.ok(dragged, 'the third card carries a handle')
+  dragged.props.onDragStart(dragEvent())
+
+  const target = cardNodes(tree)[0]
+  assert.equal(textOf(target).split(' | ')[0], 'Boom')
+  target.props.onDragOver(dragEvent())
+  target.props.onDrop(dragEvent())
+
+  const after = harness.renderPage()
+  // The dragged card takes the target's position; nothing else moves.
+  assert.deepEqual(cardOrder(after), ['Healthy', 'Boom', 'Depleted'])
+  assert.deepEqual(surfacesOf(after), ['quota', 'attention', 'quota'])
+  assert.deepEqual(lastOrderWrite(harness), ['card-order-v1', { default: ['healthy', 'boom', 'depleted'] }])
+  // The saved order now differs from S8, so the way back is offered.
+  assert.equal(resetOrderButton(after).length, 1)
+})
+
+test('S11(c): ArrowRight on a handle moves one position and persists, clamped at the ends', async () => {
+  const harness = await pageHarness({ data: mixedPayload() }, single(), { data: { profiles: profileRows() } })
+  const tree = harness.renderPage()
+
+  handleByLabel(tree, 'Boom').props.onKeyDown(keyEvent('ArrowRight'))
+  const moved = harness.renderPage()
+  assert.deepEqual(cardOrder(moved), ['Depleted', 'Boom', 'Healthy'])
+  // The keyboard path produces the SAME write a drop would.
+  assert.deepEqual(lastOrderWrite(harness), ['card-order-v1', { default: ['depleted', 'boom', 'healthy'] }])
+
+  // Clamped: the last card cannot move further right, and nothing is written.
+  handleByLabel(moved, 'Healthy').props.onKeyDown(keyEvent('ArrowRight'))
+  assert.equal(cardOrderWrites(harness).length, 1)
+  assert.deepEqual(cardOrder(harness.renderPage()), ['Depleted', 'Boom', 'Healthy'])
+
+  // ...and the other direction walks the same order back.
+  handleByLabel(harness.renderPage(), 'Boom').props.onKeyDown(keyEvent('ArrowLeft'))
+  assert.deepEqual(cardOrder(harness.renderPage()), ['Boom', 'Depleted', 'Healthy'])
+  assert.deepEqual(lastOrderWrite(harness), ['card-order-v1', { default: ['boom', 'depleted', 'healthy'] }])
+  // An unrelated key is not a move: no write, no reorder.
+  handleByLabel(harness.renderPage(), 'Depleted').props.onKeyDown(keyEvent('ArrowUp'))
+  assert.equal(cardOrderWrites(harness).length, 2)
+})
+
+test('S11(d): a saved order is honoured on a fresh mount with no interaction', async () => {
+  const saved = single({ 'card-order-v1': { default: ['healthy', 'boom', 'depleted'] } })
+  const harness = await pageHarness({ data: mixedPayload() }, saved, { data: { profiles: profileRows() } })
+  const tree = harness.renderPage()
+  assert.deepEqual(cardOrder(tree), ['Healthy', 'Boom', 'Depleted'])
+  // Applying a saved order never rewrites storage.
+  assert.deepEqual(harness.storageSets, [])
+  assert.equal(resetOrderButton(tree).length, 1)
+})
+
+test('S11(e): a provider the saved list does not name appends after the saved ones, in urgency order', async () => {
+  const saved = single({ 'card-order-v1': { default: ['healthy'] } })
+  const harness = await pageHarness({ data: mixedPayload() }, saved, { data: { profiles: profileRows() } })
+  const tree = harness.renderPage()
+  // Healthy was arranged first; Boom and Depleted arrived later and follow in
+  // urgency order at the end instead of disappearing.
+  assert.deepEqual(cardOrder(tree), ['Healthy', 'Boom', 'Depleted'])
+  assert.deepEqual(harness.storageSets, [])
+
+  // An id the payload no longer carries is skipped, not repaired in place.
+  const stale = single({ 'card-order-v1': { default: ['ghost', 'healthy'] } })
+  const other = await pageHarness({ data: mixedPayload() }, stale, { data: { profiles: profileRows() } })
+  assert.deepEqual(cardOrder(other.renderPage()), ['Healthy', 'Boom', 'Depleted'])
+  assert.deepEqual(other.storageSets, [])
+})
+
+test('S11(f): two profiles keep independent orders', async () => {
+  const harness = await allProfilesHarness({
+    usage: { default: { data: mixedPayload() }, work: { data: mixedPayload() } }
+  })
+  const sections = profileSections(harness.renderPage())
+  assert.deepEqual(sections.map(section => section.props['data-profile']), ['default', 'work'])
+  assert.deepEqual(cardOrder(sections[0]), ['Boom', 'Depleted', 'Healthy'])
+  assert.deepEqual(cardOrder(sections[1]), ['Boom', 'Depleted', 'Healthy'])
+
+  // Arrange the default pane only.
+  handleByLabel(sections[0], 'Healthy').props.onDragStart(dragEvent())
+  cardNodes(sections[0])[0].props.onDrop(dragEvent())
+  const after = harness.renderPage()
+  const panes = profileSections(after)
+  assert.deepEqual(cardOrder(panes[0]), ['Healthy', 'Boom', 'Depleted'])
+  assert.deepEqual(cardOrder(panes[1]), ['Boom', 'Depleted', 'Healthy'], 'the other pane is untouched')
+  assert.deepEqual(lastOrderWrite(harness), ['card-order-v1', { default: ['healthy', 'boom', 'depleted'] }])
+  // Only the arranged pane offers the way back; the untouched one does not.
+  assert.equal(resetOrderButton(panes[0]).length, 1)
+  assert.equal(resetOrderButton(panes[1]).length, 0)
+
+  // The second pane's own write adds its entry and leaves the first one intact.
+  handleByLabel(panes[1], 'Healthy').props.onDragStart(dragEvent())
+  cardNodes(panes[1])[0].props.onDrop(dragEvent())
+  assert.deepEqual(lastOrderWrite(harness),
+    ['card-order-v1', { default: ['healthy', 'boom', 'depleted'], work: ['healthy', 'boom', 'depleted'] }])
+  const final = profileSections(harness.renderPage())
+  assert.deepEqual(cardOrder(final[0]), ['Healthy', 'Boom', 'Depleted'])
+  assert.deepEqual(cardOrder(final[1]), ['Healthy', 'Boom', 'Depleted'])
+})
+
+test('S11(g): Urgency order clears only that profile and the grid returns to S8; not drawn for urgency order', async () => {
+  const saved = single({
+    'card-order-v1': { default: ['healthy', 'boom', 'depleted'], work: ['depleted', 'boom', 'healthy'] }
+  })
+  const harness = await pageHarness({ data: mixedPayload() }, saved, { data: { profiles: profileRows() } })
+  const tree = harness.renderPage()
+  assert.deepEqual(cardOrder(tree), ['Healthy', 'Boom', 'Depleted'])
+  const buttons = resetOrderButton(tree)
+  assert.equal(buttons.length, 1)
+  buttons[0].props.onClick()
+
+  const after = harness.renderPage()
+  assert.deepEqual(cardOrder(after), ['Boom', 'Depleted', 'Healthy'], 'back to S8 urgency order')
+  // Only the shown profile's entry was dropped; the other profile kept its own.
+  assert.deepEqual(lastOrderWrite(harness),
+    ['card-order-v1', { work: ['depleted', 'boom', 'healthy'] }])
+  assert.equal(resetOrderButton(after).length, 0)
+
+  // An entry that already spells urgency order is not a custom order: no button.
+  const urgencySaved = single({ 'card-order-v1': { default: ['boom', 'depleted', 'healthy'] } })
+  const plain = await pageHarness({ data: mixedPayload() }, urgencySaved, { data: { profiles: profileRows() } })
+  const plainTree = plain.renderPage()
+  assert.deepEqual(cardOrder(plainTree), ['Boom', 'Depleted', 'Healthy'])
+  assert.equal(resetOrderButton(plainTree).length, 0)
+})
+
+test('S11(h): hiding a card or turning Critical only on leaves the saved order untouched', async () => {
+  const saved = single({ 'card-order-v1': { default: ['healthy', 'boom', 'depleted'] } })
+  const harness = await pageHarness({ data: mixedPayload() }, saved, { data: { profiles: profileRows() } })
+  const tree = harness.renderPage()
+  assert.deepEqual(cardOrder(tree), ['Healthy', 'Boom', 'Depleted'])
+
+  // The hide button keeps working next to the handle.
+  const hide = findAll(tree, n => n.type === 'button' && n.props?.['aria-label'] === 'Hide Depleted')[0]
+  assert.ok(hide, 'a card still hides from its own button, handle or not')
+  hide.props.onClick()
+  const hidden = harness.renderPage()
+  assert.deepEqual(cardOrder(hidden), ['Healthy', 'Boom'])
+  assert.deepEqual(norm(harness.storageSets.at(-1)), ['hidden-providers-v1', ['depleted']])
+
+  // Critical only narrows visibility to what is in trouble, never the order.
+  criticalToggle(hidden).props.onClick()
+  const filtered = harness.renderPage()
+  assert.deepEqual(cardOrder(filtered), ['Boom'])
+  criticalToggle(filtered).props.onClick()
+  // Turning the filter off restores the user's whole order untouched.
+  assert.deepEqual(cardOrder(harness.renderPage()), ['Healthy', 'Boom'])
+  assert.deepEqual(cardOrderWrites(harness), [])
 })
