@@ -9,8 +9,8 @@ Hermes can route to: a page (sidebar → *Quota Deck*) that opens on an **All pr
 view, with a per-profile picker to drill into one profile.
 
 - **Page.** One header line (`<profile> · N tracked · updated HH:MM`, in the profile's timezone)
-  with the Hidden toggle, profile picker (including **All profiles**), and Refresh. Each provider
-  is rendered on exactly one of three surfaces:
+  with the **Critical only** toggle, the Hidden toggle, profile picker (including **All profiles**),
+  and Refresh. Each provider is rendered on exactly one of three surfaces:
   1. **Cards in a responsive grid** — at least one numeric window: a hero percentage for the
      **worst (lowest-remaining)** window, one row per window (remaining %, bar, `Resets in 4h 1m`
      with exact time on hover), and a collapsed *Details* list.
@@ -24,6 +24,21 @@ view, with a per-profile picker to drill into one profile.
   reason — never a fabricated bar. Every provider object in `/usage` carries a server-computed
   `surface` (`quota` | `attention` | `balance` | `none`); against an older backend without the
   field, the page falls back to deriving it from the payload.
+- **Order is urgency, not payload.** The one grid (quota cards plus attention cards) renders
+  **attention cards first**, then quota cards by their **worst window's remaining percentage
+  ascending** — so the tightest window is the first card you read. Equal readings keep the payload
+  order (a stable sort, never a shuffle). The order is computed over the whole provider list and
+  the Hidden toggle only decides visibility, so hiding one card never reorders the rest. The
+  balance strip, the *No live quota* list and `N tracked` are untouched by it.
+- **Critical only.** A header toggle that leaves only what is in trouble: quota cards whose worst
+  window is in the orange band (`Math.round(remaining) <= 30`, the same boundary the colours use)
+  plus **every** attention card — a failing provider is critical by definition. While it is on, the
+  balance strip and the *No live quota* list are hidden and the status line ends with
+  ` · critical only`. `N tracked` keeps counting every non-hidden tracked provider, so the filter
+  never shrinks the count. With nothing in trouble you get an empty state — `Nothing is below 30%.`
+  and a button that turns the filter off — never a blank page. The choice is remembered as the
+  fourth plugin-scoped preference (`critical-only-v1`) and is written **only** when you press the
+  toggle: the default off page writes nothing.
 - **Colours** follow the remaining percentage as displayed: **0% red, 1–30% orange, above 30%
   green**, on percentages and bars.
 - **Default view.** The page opens on **All profiles**; picking a single profile is remembered for
@@ -143,8 +158,9 @@ backend.
 ## Privacy & Security Disclosure
 
 - **Read-only:** nothing is written except an in-memory 60 s per-profile cache, a 30-minute
-  in-memory Mistral plan cache (profile+provider), and three plugin-scoped UI preferences
-  (`hidden-providers-v1`, `selected-profile-v1`, `view-mode-v1`).
+  in-memory Mistral plan cache (profile+provider), and four plugin-scoped UI preferences
+  (`hidden-providers-v1`, `selected-profile-v1`, `view-mode-v1`, `critical-only-v1`). Only the
+  preferences you actually change are written — a default page stores nothing.
 - **In-process credentials:** secrets are resolved through Hermes' scoped APIs (`get_secret` /
   Hermes resolvers) and never serialized to the UI. Wire errors expose only class name / HTTP
   status — never exception text or subprocess stderr.

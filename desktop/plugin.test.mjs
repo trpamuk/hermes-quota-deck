@@ -649,9 +649,10 @@ test('S2: a failing provider stays tracked, renders inside the grid as an attent
   // It stays inside the one grid, next to the healthy card.
   const grid = findAll(tree, n => n.type === 'div' && n.props?.className === 'grid gap-3')
   assert.equal(grid.length, 1)
+  // SPEC S8 made the grid urgency-ordered, so the attention card comes first.
   assert.deepEqual(
     findAll(grid[0], n => n.props?.['data-surface']).map(n => n.props['data-surface']),
-    ['quota', 'attention']
+    ['attention', 'quota']
   )
   const attention = findAll(tree, n => n.props?.['data-surface'] === 'attention')
   assert.equal(attention.length, 1)
@@ -717,4 +718,153 @@ test('S3: a backend without `surface` keeps the legacy derivation', async () => 
   assert.ok(text.indexOf('DeepSeek') > text.indexOf('No live quota'))
   assert.ok(text.indexOf('Custom endpoint') > text.indexOf('No live quota'))
   assert.match(text, /No public quota API\./)
+})
+
+// ------------------------------------------------- v1.5 S8 ordering + S9 filter
+
+// One payload carrying every surface, so order and filter are judged together.
+const mixedPayload = () => ({
+  timezone: 'UTC', generated_at: '2030-01-15T08:48:00Z', profile: 'default',
+  providers: [
+    { id: 'healthy', label: 'Healthy', surface: 'quota',
+      quota: { available: true, windows: [{ label: 'Weekly', remaining_percent: 90 }] } },
+    { id: 'depleted', label: 'Depleted', surface: 'quota',
+      quota: { available: true, windows: [{ label: 'Weekly', remaining_percent: 5 }] } },
+    { id: 'boom', label: 'Boom', surface: 'attention',
+      quota: { available: false, windows: [], unavailable_reason: 'HTTP 500' } },
+    { id: 'credits', label: 'Credits', surface: 'balance',
+      quota: { available: true, windows: [], details: ['USD 42.50 balance'] } },
+    { id: 'custom', label: 'Custom', surface: 'none',
+      quota: { available: false, windows: [], unavailable_reason: 'No public quota API.' } }
+  ]
+})
+
+const gridOf = tree => findAll(tree, n => n.type === 'div' && n.props?.className === 'grid gap-3')
+// Surfaces of the ONE grid, in render order — the balance strip and the no-quota
+// list are outside it and are asserted through the page text.
+const surfacesOf = tree => {
+  const grid = gridOf(tree)
+  return grid.length ? findAll(grid[0], n => n.props?.['data-surface']).map(n => n.props['data-surface']) : []
+}
+// Card order, read from the rendered cards themselves (the label is first text).
+const cardOrder = tree => {
+  const grid = gridOf(tree)
+  return grid.length ? grid[0].props.children.map(card => textOf(card).split(' | ')[0]) : []
+}
+const heroes = tree => findAll(tree, n => n.props?.style?.fontSize === 30).map(n => n.props.children)
+// The filter button is the only Button carrying an aria-pressed state.
+const criticalToggle = tree =>
+  findAll(tree, n => n.type === 'Button' && n.props?.['aria-pressed'] !== undefined)[0]
+
+test('S8: the one grid renders in urgency order — attention cards, then the tightest window', async () => {
+  const harness = await pageHarness({ data: mixedPayload() }, single(), { data: { profiles: profileRows() } })
+  const tree = harness.renderPage()
+  assert.deepEqual(surfacesOf(tree), ['attention', 'quota', 'quota'])
+  assert.deepEqual(cardOrder(tree), ['Boom', 'Depleted', 'Healthy'])
+  assert.deepEqual(heroes(tree), ['5%', '90%'])
+  // S8 leaves the balance strip and the no-quota list exactly where they were.
+  assert.match(textOf(tree), /Balance/)
+  assert.match(textOf(tree), /No live quota/)
+})
+
+test('S8: equal binding windows keep payload order (stable sort, never a shuffle)', async () => {
+  const data = {
+    timezone: 'UTC', generated_at: '2030-01-15T08:48:00Z', profile: 'default',
+    providers: [
+      { id: 'alpha', label: 'Alpha', surface: 'quota',
+        quota: { available: true, windows: [{ label: 'Weekly', remaining_percent: 42 }] } },
+      { id: 'beta', label: 'Beta', surface: 'quota',
+        quota: { available: true, windows: [{ label: 'Weekly', remaining_percent: 42 }] } },
+      { id: 'gamma', label: 'Gamma', surface: 'quota',
+        quota: { available: true, windows: [{ label: 'Weekly', remaining_percent: 7 }] } }
+    ]
+  }
+  const harness = await pageHarness({ data }, single(), { data: { profiles: profileRows() } })
+  assert.deepEqual(cardOrder(harness.renderPage()), ['Gamma', 'Alpha', 'Beta'])
+})
+
+test('S8: hiding a card leaves the remaining cards in the same relative order', async () => {
+  const saved = single({ 'hidden-providers-v1': ['depleted'] })
+  const harness = await pageHarness({ data: mixedPayload() }, saved, { data: { profiles: profileRows() } })
+  const tree = harness.renderPage()
+  assert.deepEqual(cardOrder(tree), ['Boom', 'Healthy'])
+  assert.deepEqual(surfacesOf(tree), ['attention', 'quota'])
+  assert.doesNotMatch(textOf(tree), /Depleted/)
+})
+
+test('S9: Critical only keeps the 5% card and the attention card, dropping 90%, balance and no-quota', async () => {
+  const harness = await pageHarness({ data: mixedPayload() }, single(), { data: { profiles: profileRows() } })
+  const toggle = criticalToggle(harness.renderPage())
+  assert.equal(toggle.props['aria-pressed'], false, 'the filter is off unless the user asked')
+  toggle.props.onClick()
+
+  const tree = harness.renderPage()
+  assert.deepEqual(surfacesOf(tree), ['attention', 'quota'])
+  assert.deepEqual(cardOrder(tree), ['Boom', 'Depleted'])
+  assert.deepEqual(heroes(tree), ['5%'])
+  const text = textOf(tree)
+  assert.doesNotMatch(text, /90%/)
+  assert.doesNotMatch(text, /Healthy/)
+  assert.doesNotMatch(text, /Balance/)
+  assert.doesNotMatch(text, /No live quota/)
+  assert.doesNotMatch(text, /USD 42\.50 balance/)
+  // S2 holds under the filter: a failing provider still counts toward N tracked.
+  assert.match(text, /default · 3 tracked · updated 08:48 · critical only/)
+  assert.deepEqual(harness.storageSets.at(-1), ['critical-only-v1', true])
+})
+
+test('S9: turning the filter off restores every surface', async () => {
+  const harness = await pageHarness({ data: mixedPayload() }, single(), { data: { profiles: profileRows() } })
+  criticalToggle(harness.renderPage()).props.onClick()
+  assert.equal(surfacesOf(harness.renderPage()).length, 2)
+
+  criticalToggle(harness.renderPage()).props.onClick()
+  const tree = harness.renderPage()
+  // The grid comes back whole, and so do the two lists outside it.
+  assert.deepEqual(surfacesOf(tree), ['attention', 'quota', 'quota'])
+  assert.equal(findAll(tree, n => n.props?.['data-surface'] === 'balance').length, 1)
+  assert.deepEqual(heroes(tree), ['5%', '90%'])
+  const text = textOf(tree)
+  assert.match(text, /Balance/)
+  assert.match(text, /No live quota/)
+  assert.match(text, /USD 42\.50 balance/)
+  assert.match(text, /3 tracked/)
+  assert.doesNotMatch(text, /critical only/)
+  assert.deepEqual(harness.storageSets.at(-1), ['critical-only-v1', false])
+})
+
+test('S9: the default (filter off) render writes no preference at all', async () => {
+  const harness = await pageHarness({ data: mixedPayload() }, single(), { data: { profiles: profileRows() } })
+  harness.renderPage()
+  harness.renderPage()
+  assert.deepEqual(harness.storageSets, [])
+  assert.deepEqual(harness.storageSets.filter(([key]) => key === 'critical-only-v1'), [])
+})
+
+test('S9: nothing critical is an empty state whose button restores the full page', async () => {
+  const data = {
+    timezone: 'UTC', generated_at: '2030-01-15T08:48:00Z', profile: 'default',
+    providers: [
+      { id: 'healthy', label: 'Healthy', surface: 'quota',
+        quota: { available: true, windows: [{ label: 'Weekly', remaining_percent: 90 }] } }
+    ]
+  }
+  const harness = await pageHarness({ data }, single(), { data: { profiles: profileRows() } })
+  criticalToggle(harness.renderPage()).props.onClick()
+
+  const tree = harness.renderPage()
+  const empty = findAll(tree, n => n.type === 'EmptyState')
+  assert.equal(empty.length, 1)
+  assert.equal(empty[0].props.title, 'Nothing is below 30%.')
+  assert.equal(gridOf(tree).length, 0)
+  assert.doesNotMatch(textOf(tree), /90%/)
+
+  const restore = findAll(empty[0], n => n.type === 'Button')
+  assert.equal(restore.length, 1)
+  restore[0].props.onClick()
+
+  const back = harness.renderPage()
+  assert.equal(findAll(back, n => n.type === 'EmptyState').length, 0)
+  assert.deepEqual(heroes(back), ['90%'])
+  assert.deepEqual(harness.storageSets.at(-1), ['critical-only-v1', false])
 })
