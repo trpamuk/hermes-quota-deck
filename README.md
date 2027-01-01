@@ -49,6 +49,20 @@ view, with a per-profile picker to drill into one profile.
   Runs dry before the reset: `Runway: out in 3h 20m — before it resets (in 4h)`; otherwise
   `Runway: lasts until reset at this pace`. No evidence, no line — never a fabricated forecast and
   never an empty placeholder. The hero keeps its own number; the runway only reads the same window.
+- **Cards are yours to arrange.** Urgency order stays the **default**, but you can put the cards
+  where your own mental map has them. Every quota/attention card carries a small grip button in its
+  header (`aria-label` `Reorder <provider>`) — the **only** draggable element, so text selection,
+  `Details` and the hide button keep working. Drop a card onto another card and it takes that card's
+  position (the card is the drop zone, not the grid). The same grip answers `←` / `→`: one position
+  per press, clamped at the ends, producing exactly the same saved order as a drop. The order is
+  remembered per profile as the fifth plugin-scoped preference (`card-order-v1`, shaped
+  `{ "<profile key>": ["<provider id>", …] }`) and is written **only** when you drag, move with the
+  keyboard or reset — a first render writes nothing. A saved list acts as a prefix: any provider it
+  does not name is appended in urgency order, so a newly configured provider appears at the end
+  instead of disappearing. When a profile carries a custom order, its header offers **Urgency
+  order**, a text button that drops only that profile's entry and returns the grid to urgency
+  order; it is not drawn when the order is already urgency order. Hidden and **Critical only** only
+  decide visibility — neither reorders and neither rewrites the saved list.
 - **Colours** follow the remaining percentage as displayed: **0% red, 1–30% orange, above 30%
   green**, on percentages and bars. The runway line takes the tone of the window it talks about.
 - **Default view.** The page opens on **All profiles**; picking a single profile is remembered for
@@ -169,10 +183,10 @@ backend.
 
 - **Read-only:** nothing is written except an in-memory 60 s per-profile cache, a 30-minute
   in-memory Mistral plan cache (profile+provider), the in-memory runway sample ring (module-level,
-  page lifetime only, never persisted, never sent anywhere — see **Runway** above), and four
+  page lifetime only, never persisted, never sent anywhere — see **Runway** above), and five
   plugin-scoped UI preferences (`hidden-providers-v1`, `selected-profile-v1`, `view-mode-v1`,
-  `critical-only-v1`). Only the preferences you actually change are written — a default page
-  stores nothing.
+  `critical-only-v1`, `card-order-v1`). Only the preferences you actually change are written — a
+  default page stores nothing.
 - **In-process credentials:** secrets are resolved through Hermes' scoped APIs (`get_secret` /
   Hermes resolvers) and never serialized to the UI. Wire errors expose only class name / HTTP
   status — never exception text or subprocess stderr.
