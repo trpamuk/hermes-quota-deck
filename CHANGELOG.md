@@ -7,6 +7,49 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.6.0] - 2027-01-01
+
+Kartlar artık kullanıcının: aciliyet sırası **varsayılan** olmaya devam ediyor ama tek tek kartları
+sürükleyerek (ya da klavyeyle) profil başına kalıcı bir sıraya geçebiliyorsunuz (SPEC S11).
+
+### Added
+
+- **Kartları elle dizme (SPEC S11).** Grid'deki her kota/attention kartının başlığında küçük bir
+  tutamak butonu var (`aria-label` `Reorder <provider.label>`, `draggable`). Sürüklenen kart başka
+  bir kartın üzerine bırakılınca **hedefin pozisyonuna** girer; drop hedefi grid'in tamamı değil
+  kartın kendisidir. `draggable` yalnız tutamakta olduğu için metin seçimi, `Details` ve gizle
+  butonu dokunulmadan çalışmaya devam ediyor. Tutamak aynı zamanda `ArrowLeft`/`ArrowRight` ile her
+  basışta bir pozisyon oynatıyor ve uçlarda kilitleniyor; klavye yolu sürüklemeyle **aynı** yazmayı
+  ve aynı sırayı üretiyor.
+- **Profil başına kalıcı sıra.** Tercih beşinci plugin-scoped anahtar `card-order-v1`, şekli
+  `{ "<profil anahtarı>": ["<provider id>", …] }`; profil anahtarı sayfanın `/usage` için zaten
+  kullandığı `usageKey(profile)` değeri, böylece All profiles görünümünde her pane kendi sırasını
+  tutuyor. Yalnız sürükleyince / klavyeyle oynatınca / sıfırlayınca yazılıyor — ilk render hiçbir
+  anahtar yazmıyor.
+- **Eksik sağlayıcı sona eklenir.** Kayıtlı sıra önek olarak uygulanıyor; kayıtlı listede adı
+  geçmeyen her provider aciliyet sırasıyla sona ekleniyor, böylece sonradan gelen sağlayıcı
+  kaybolmuyor.
+- **Tek tıkla geri.** O profilde özel sıra varsa pane başlık satırında (tek profil görünümünde sayfa
+  başlığında) `Urgency order` metin butonu çıkıyor; basınca **yalnız o profilin** kaydını siliyor ve
+  grid S8 aciliyet sırasına dönüyor. Sıra zaten aciliyet sırasıysa buton çizilmiyor.
+- **Filtreler yalnız filtre.** Hidden ve **Critical only** görünürlüğü belirliyor; hiçbiri sırayı
+  değiştirmiyor ve kayıtlı listeyi yeniden yazmıyor.
+
+### Changed
+
+- **README** sayfa davranışı bölümü tutamağı, klavye hareketlerini, `card-order-v1` tercihini ve
+  `Urgency order` sıfırlamasını anlatıyor; gizlilik listesi beş tercihi sayıyor.
+
+### Tests
+
+- `node --experimental-vm-modules --test desktop/plugin.test.mjs` → **44 test** (36 önce: 8 yeni S11
+  testi — (a) kayıtlı sıra yokken grid tam S8 ve hiçbir anahtar yazılmıyor, (b) üçüncü kartı
+  birinciye bırakma, (c) tutamakta `ArrowRight`/`ArrowLeft` + uçlarda kilit, (d) taze mount'ta
+  kayıtlı sıra, (e) kayıtlı listede olmayan sağlayıcı sona, (f) iki profil bağımsız, (g)
+  `Urgency order` yalnız o profili siler, (h) gizleme/filtre sırayı bozmuyor). Mevcut assertion'lar
+  zayıflatılmadı; S8 sıralama testleri yeşil kaldı.
+- `python3 -m unittest discover -s tests` → **99 test**, değişmedi (backend'e dokunulmadı).
+
 ## [1.5.0] - 2027-01-01
 
 Sayfa tek bakışta cevap veriyor: en darılan sağlayıcı grid'in başında, **Critical only** filtresi
