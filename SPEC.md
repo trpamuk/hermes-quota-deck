@@ -4,10 +4,14 @@
 > the per-card **pin** that fed it, and made **All profiles** the default view (see `CHANGELOG.md`).
 > Everything else below — the worst-window hero above all — still describes the shipped behaviour.
 >
-> **v1.5 scope (S8–S10, added 2027-01-01, not yet shipped):** the page becomes answerable at a glance
-> — a failing provider leads the grid instead of hiding at its end, a **Critical only** filter cuts the
-> page down to what is running out, and a **runway** line says whether the window will survive until
-> its reset. S1–S7 stay normative; S8–S10 add to them and change nothing they promise.
+> **v1.5 scope (S8–S10, shipped in `1.5.0`):** the page becomes answerable at a glance — a failing
+> provider leads the grid instead of hiding at its end, a **Critical only** filter cuts the page down to
+> what is running out, and a **runway** line says whether the window will survive until its reset. S1–S10
+> stay normative.
+>
+> **v1.6 scope (S11, added 2027-01-01, not yet shipped):** the urgency order of S8 becomes a **default**
+> instead of a cage — cards can be dragged (and moved with the keyboard) into a saved order that survives
+> a restart, with one click back to urgency order.
 
 The normative contract for v1.1. An implementation must match it exactly; the tests measure it.
 No new dependencies, no `npm install`, no token counting / cost estimates, never fabricate a bar.
@@ -164,6 +168,46 @@ key; with nothing critical the empty state renders and its button restores the f
 apart render no runway line; samples whose `reset_at` changed render no line; a window without
 `reset_at` renders no line; a single render (one sample) renders no line and no empty placeholder.
 
+### S11 — Cards are yours to arrange (S8 stays the default, not a cage)
+
+Urgency order answers "what is running out", but a user reading the page every day has their own
+mental map ("Claude top-left, Codex next to it"). S11 keeps S8 as the **default** and lets the user
+replace it per profile.
+
+- **Drag to reorder.** Each quota/attention card in the grid carries a drag handle (a small grip
+  button in its header, `aria-label` `Reorder <label>`, `draggable`). Dropping a card on another card
+  inserts the dragged card at the target's position; the drop zone is the card, not the whole grid.
+  The handle is the only draggable element so text selection, `Details` and the hide button keep
+  working untouched.
+- **Keyboard reorder, same result.** The handle is focusable and responds to `ArrowLeft`/`ArrowRight`
+  (one position per press, clamped at the ends), so the feature is not mouse-only. While a card is
+  being dragged or moved, `aria-grabbed`-style feedback is not required, but the handle keeps its
+  accessible name so a screen reader can find it.
+- **Saved order, per profile.** The order is one plugin-scoped preference, `card-order-v1`, shaped
+  `{ "<profile key>": ["<provider id>", …] }`. It is written **only** when the user drags, moves with
+  the keyboard, or resets — a first render writes nothing (the existing "default writes no
+  preference" assertions stay green). The key is the same profile key the page already uses for
+  `/usage` (`usageKey`), so the All-profiles view keeps one order per pane and two panes never share.
+- **Missing providers append, never vanish.** Rendering applies the saved order as a prefix and
+  appends every provider the saved list does not name, in urgency order. A provider added after the
+  user arranged the grid shows up at the end instead of disappearing.
+- **One click back.** When a profile has a custom order, its pane header shows the difference and
+  offers `Urgency order` (a text button) that drops that profile's entry and returns to S8. The
+  button does not render when the order is already urgency order.
+- **Filters still only filter.** Hidden and **Critical only** decide visibility; neither reorders, and
+  neither rewrites the saved list.
+- **No new dependency.** HTML5 drag events and one `storage` key; no library, no gesture code.
+- Disclosure stays true: the README privacy list names `card-order-v1` as the fifth plugin-scoped
+  preference.
+
+**Acceptance:** JS tests — (a) with no saved order the grid is exactly S8's urgency order and the
+render writes no storage key; (b) a drop of the third card onto the first yields that order in the
+DOM and in `card-order-v1`; (c) the handle's `ArrowRight` moves one position and persists; (d) a
+saved order is honoured on a fresh mount (storage pre-seeded, no interaction needed); (e) a provider
+absent from the saved order renders after the saved ones, in urgency order; (f) two profiles keep
+independent orders; (g) `Urgency order` clears only that profile's entry and the grid returns to S8;
+(h) hiding a card or turning **Critical only** on leaves the saved order untouched.
+
 ## Release hygiene
 
 - Version `1.1.0` in `plugin.yaml` **and** `dashboard/manifest.json`.
@@ -173,6 +217,10 @@ apart render no runway line; samples whose `reset_at` changed render no line; a 
 For **v1.5.0** the same three places carry `1.5.0` in one commit (`scripts/check_version_sync.py`),
 the CHANGELOG entry names S8–S10 with the real test counts, and the README documents the new ordering,
 the **Critical only** toggle and the runway line — including the fourth plugin-scoped UI preference.
+
+For **v1.6.0** the same three places carry `1.6.0`, the CHANGELOG entry names S11, and the README
+documents the drag handle, the keyboard moves, `card-order-v1` (the fifth preference) and the
+`Urgency order` reset.
 `catalog/quota-deck.yaml` and `catalog/PR-body.md` are re-pinned to the release commit by the manager
 after the tag, never by the card.
 
