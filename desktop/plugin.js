@@ -54,6 +54,11 @@ const inflightUsage = new Map()
 const HIDDEN_KEY = 'hidden-providers-v1'
 const $hidden = atom([])
 
+// "Critical only" filter — plugin-scoped. Off by default, and the default off
+// state writes nothing: the key is set only when the user presses the toggle.
+const CRITICAL_KEY = 'critical-only-v1'
+const $criticalOnly = atom(false)
+
 // Selected profile — plugin-scoped. Empty means "whatever this backend runs as".
 const PROFILE_KEY = 'selected-profile-v1'
 const $profile = atom('')
@@ -75,6 +80,16 @@ function persistHidden(ids) {
     storage?.set(HIDDEN_KEY, ids)
   } catch {
     /* keep the in-memory list when storage is unavailable */
+  }
+}
+
+function persistCriticalOnly(on) {
+  const value = Boolean(on)
+  $criticalOnly.set(value)
+  try {
+    storage?.set(CRITICAL_KEY, value)
+  } catch {
+    /* the in-memory filter still works when storage is unavailable */
   }
 }
 
@@ -414,6 +429,45 @@ function isTracked(provider) {
   return surface === 'quota' || surface === 'attention'
 }
 
+/** SPEC S9: a provider is "in trouble" when it failed (attention cards are
+ *  critical by definition) or when its binding window sits in the orange band.
+ *  The boundary is the exact one `toneFor` colours with, so the filter and the
+ *  colours can never disagree. */
+function isCritical(provider) {
+  const surface = surfaceOf(provider)
+  if (surface === 'attention') return true
+  if (surface !== 'quota') return false
+  const binding = bindingWindowOf(provider)
+  if (!binding) return false
+  return Math.round(Number(binding.remaining)) <= 30
+}
+
+/**
+ * SPEC S8: the one grid renders in urgency order — attention cards first, then
+ * quota cards by their binding window's `remaining_percent` ascending. Ties keep
+ * payload order (stable), and the order is computed over the WHOLE provider list
+ * so hiding a card never reorders the rest.
+ */
+function orderByUrgency(providers) {
+  const remainingOf = provider => {
+    const binding = bindingWindowOf(provider)
+    if (!binding) return Number.POSITIVE_INFINITY
+    const value = Number(binding.remaining)
+    return Number.isFinite(value) ? value : Number.POSITIVE_INFINITY
+  }
+  return providers
+    .map((provider, index) => ({ provider, index, attention: surfaceOf(provider) === 'attention' }))
+    .sort((left, right) => {
+      if (left.attention !== right.attention) return left.attention ? -1 : 1
+      if (!left.attention) {
+        const delta = remainingOf(left.provider) - remainingOf(right.provider)
+        if (delta !== 0) return delta
+      }
+      return left.index - right.index
+    })
+    .map(entry => entry.provider)
+}
+
 /** Why a provider has no live quota: its reason, else its details, else a plain note. */
 function noQuotaReason(provider) {
   const reason = provider.quota?.unavailable_reason
@@ -654,7 +708,7 @@ function ProfilePicker({ profiles, value, onSelect }) {
   })
 }
 
-function PageHeader({ profiles, profile, setProfile, isFetching, onRefresh, status, hiddenCount, showHidden, setShowHidden }) {
+function PageHeader({ profiles, profile, setProfile, isFetching, onRefresh, status, hiddenCount, showHidden, setShowHidden, criticalOnly, setCriticalOnly }) {
   return jsxs('div', {
     className: 'flex flex-wrap items-center gap-3',
     // Windows/Linux: Hermes draws the window buttons over the top-right corner of the page.
@@ -663,6 +717,18 @@ function PageHeader({ profiles, profile, setProfile, isFetching, onRefresh, stat
       jsx('span', { className: 'text-[0.9375rem] font-semibold', children: 'Quota Deck' }),
       jsx('span', { className: 'text-xs text-(--ui-text-tertiary)', children: status || '' }),
       jsx('span', { className: 'flex-1' }),
+      // The filter sits beside Hidden: both narrow the page, the filter to what is
+      // in trouble (SPEC S9). Off by default; only a press writes the preference.
+      jsxs(Button, {
+        variant: criticalOnly ? 'secondary' : 'ghost',
+        title: criticalOnly ? 'Show every provider again' : 'Show only providers in trouble',
+        'aria-pressed': criticalOnly,
+        onClick: () => {
+          haptic('tap')
+          setCriticalOnly(!criticalOnly)
+        },
+        children: [jsx(Codicon, { name: 'warning' }), jsx('span', { children: 'Critical only' })]
+      }),
       hiddenCount > 0
         ? jsxs(Button, {
             variant: 'ghost',
@@ -701,18 +767,27 @@ function PageHeader({ profiles, profile, setProfile, isFetching, onRefresh, stat
   })
 }
 
-function providerListNodes({ providers, hiddenIds, tz, showHidden }) {
-  const visible = providers.filter(provider => !hiddenIds.includes(provider.id))
-  const hiddenProviders = providers.filter(provider => hiddenIds.includes(provider.id))
+function providerListNodes({ providers, hiddenIds, tz, showHidden, criticalOnly, setCriticalOnly }) {
+  // Urgency order is computed over the whole provider list, so the Hidden toggle
+  // only decides visibility and never reorders what is left (SPEC S8).
+  const ordered = orderByUrgency(providers)
+  const visible = ordered.filter(provider => !hiddenIds.includes(provider.id))
+  const hiddenProviders = ordered.filter(provider => hiddenIds.includes(provider.id))
   // Hidden providers keep their normal place (dimmed) while the toggle is on.
-  const listed = showHidden ? providers : visible
+  const listed = showHidden ? ordered : visible
+  // The Critical only filter narrows the grid; balance and no-quota rows are
+  // hidden while it is on (SPEC S9).
+  const shown = criticalOnly ? listed.filter(provider => isCritical(provider)) : listed
   const isHiddenId = provider => hiddenIds.includes(provider.id)
-  const onSurface = surface => listed.filter(provider => surfaceOf(provider) === surface)
+  const onSurface = surface => shown.filter(provider => surfaceOf(provider) === surface)
   // Quota and attention cards share one grid: a failing provider keeps its slot
   // instead of dropping out of the page (SPEC S2).
-  const grid = [...onSurface('quota'), ...onSurface('attention')]
-  const balance = onSurface('balance')
-  const none = onSurface('none')
+  const grid = shown.filter(provider => {
+    const surface = surfaceOf(provider)
+    return surface === 'quota' || surface === 'attention'
+  })
+  const balance = criticalOnly ? [] : onSurface('balance')
+  const none = criticalOnly ? [] : onSurface('none')
   const sectionHeading = label =>
     jsx('div', {
       className: 'mb-2 text-[0.6875rem] font-semibold uppercase tracking-wider text-(--ui-text-quaternary)',
@@ -761,16 +836,34 @@ function providerListNodes({ providers, hiddenIds, tz, showHidden }) {
             ? `Use "Hidden ${hiddenProviders.length}" above to bring them back.`
             : 'This profile has no provider credentials and no recent usage.'
         }, 'empty')
+      : null,
+    // Nothing critical is a real answer, not a blank page (SPEC S9): say so and
+    // offer the way back to the full page.
+    listed.length && criticalOnly && grid.length === 0
+      ? jsx(EmptyState, {
+          title: 'Nothing is below 30%.',
+          description: 'No provider is in the orange band and no probe is failing.',
+          children: jsx(Button, {
+            variant: 'secondary',
+            onClick: () => {
+              haptic('tap')
+              setCriticalOnly(false)
+            },
+            children: 'Show every provider'
+          })
+        }, 'critical-empty')
       : null
   ].filter(Boolean)
 }
 
-function SingleUsagePage({ selected, profiles, server, hiddenIds, showHidden, setShowHidden }) {
+function SingleUsagePage({ selected, profiles, server, hiddenIds, showHidden, setShowHidden, criticalOnly, setCriticalOnly }) {
   const queryProfile = selected
   const { data, error, isFetching, refetch } = useUsage(queryProfile, REFRESH_PAGE_MS)
   const tz = data?.timezone || ''
   const shownProfile = selected || server?.name || data?.profile || ''
   const allProviders = data?.providers || []
+  // `N tracked` counts every non-hidden tracked provider whether or not the
+  // filter is on (SPEC S2/S9: the filter narrows the page, never the count).
   const trackedCount = allProviders.filter(provider => !hiddenIds.includes(provider.id) && isTracked(provider)).length
   const updated = fmtClock(data?.generated_at, tz)
   const status = data
@@ -778,7 +871,8 @@ function SingleUsagePage({ selected, profiles, server, hiddenIds, showHidden, se
         shownProfile,
         `${trackedCount} tracked`,
         updated ? `updated ${updated}` : null,
-        error ? 'refresh failed' : null
+        error ? 'refresh failed' : null,
+        criticalOnly ? 'critical only' : null
       ]
         .filter(Boolean)
         .join(' · ')
@@ -795,6 +889,8 @@ function SingleUsagePage({ selected, profiles, server, hiddenIds, showHidden, se
     hiddenCount: hiddenIds.length,
     showHidden,
     setShowHidden,
+    criticalOnly,
+    setCriticalOnly,
     status
   })
 
@@ -856,7 +952,7 @@ function SingleUsagePage({ selected, profiles, server, hiddenIds, showHidden, se
               className: 'text-[0.6875rem] text-(--ui-text-quaternary)',
               children: 'This backend is running an older copy of the plugin (no per-profile data), so the profile picker is hidden — quit and relaunch the Hermes desktop app to load the current backend.'
             }),
-        ...providerListNodes({ providers, hiddenIds, tz, showHidden }),
+        ...providerListNodes({ providers, hiddenIds, tz, showHidden, criticalOnly, setCriticalOnly }),
         jsx('div', {
           className: 'text-[0.6875rem] text-(--ui-text-quaternary)',
           children: '✕ hides a provider.'
@@ -866,7 +962,7 @@ function SingleUsagePage({ selected, profiles, server, hiddenIds, showHidden, se
   })
 }
 
-function ProfileUsagePane({ row, selected, hiddenIds, showHidden, refetchers }) {
+function ProfileUsagePane({ row, selected, hiddenIds, showHidden, refetchers, criticalOnly, setCriticalOnly }) {
   const queryProfile = profileQueryFor(row, selected)
   const { data, error, isFetching, refetch } = useUsage(queryProfile, REFRESH_PAGE_MS)
   useEffect(() => {
@@ -886,7 +982,8 @@ function ProfileUsagePane({ row, selected, hiddenIds, showHidden, refetchers }) 
         name,
         `${trackedCount} tracked`,
         updated ? `updated ${updated}` : null,
-        error ? 'refresh failed' : isFetching ? 'refreshing…' : null
+        error ? 'refresh failed' : isFetching ? 'refreshing…' : null,
+        criticalOnly ? 'critical only' : null
       ]
         .filter(Boolean)
         .join(' · ')
@@ -911,7 +1008,7 @@ function ProfileUsagePane({ row, selected, hiddenIds, showHidden, refetchers }) 
         children: `Showing the last good response for ${row.name} — refresh failed.`
       }, 'stale'))
     }
-    body.push(...providerListNodes({ providers: allProviders, hiddenIds, tz, showHidden }))
+    body.push(...providerListNodes({ providers: allProviders, hiddenIds, tz, showHidden, criticalOnly, setCriticalOnly }))
   }
 
   return jsxs('section', {
@@ -929,7 +1026,7 @@ function ProfileUsagePane({ row, selected, hiddenIds, showHidden, refetchers }) 
   })
 }
 
-function AllProfilesPage({ profiles, selected, hiddenIds, showHidden, setShowHidden }) {
+function AllProfilesPage({ profiles, selected, hiddenIds, showHidden, setShowHidden, criticalOnly, setCriticalOnly }) {
   const refetchers = new Map()
   const refreshAll = () => {
     for (const row of profiles) markUsageRefresh(usageKey(profileQueryFor(row, selected)))
@@ -944,7 +1041,10 @@ function AllProfilesPage({ profiles, selected, hiddenIds, showHidden, setShowHid
     hiddenCount: hiddenIds.length,
     showHidden,
     setShowHidden,
-    status: `All profiles · ${profiles.length} profiles`
+    criticalOnly,
+    setCriticalOnly,
+    // The filter lives in this shared header, so it announces itself here too.
+    status: `All profiles · ${profiles.length} profiles${criticalOnly ? ' · critical only' : ''}`
   })
   return jsxs(ScrollArea, {
     className: 'h-full',
@@ -958,7 +1058,9 @@ function AllProfilesPage({ profiles, selected, hiddenIds, showHidden, setShowHid
             selected,
             hiddenIds,
             showHidden,
-            refetchers
+            refetchers,
+            criticalOnly,
+            setCriticalOnly
           }, row.name)
         ),
         jsx('div', {
@@ -973,6 +1075,7 @@ function AllProfilesPage({ profiles, selected, hiddenIds, showHidden, setShowHid
 function UsagePage() {
   const [showHidden, setShowHidden] = useState(false)
   const hiddenIds = useValue($hidden)
+  const criticalOnly = useValue($criticalOnly)
   const { selected, enabled: profiles, server, allActive } = useProfileSelection()
 
   if (allActive) {
@@ -981,7 +1084,9 @@ function UsagePage() {
       selected,
       hiddenIds,
       showHidden,
-      setShowHidden
+      setShowHidden,
+      criticalOnly,
+      setCriticalOnly: persistCriticalOnly
     })
   }
   return jsx(SingleUsagePage, {
@@ -990,7 +1095,9 @@ function UsagePage() {
     server,
     hiddenIds,
     showHidden,
-    setShowHidden
+    setShowHidden,
+    criticalOnly,
+    setCriticalOnly: persistCriticalOnly
   })
 }
 
@@ -1012,6 +1119,13 @@ export default {
       if (storage?.get(VIEW_KEY, ALL_PROFILES) === 'single') $allProfiles.set(false)
     } catch {
       /* fall through to the All profiles default */
+    }
+    try {
+      // Reading the filter preference never writes it: the default off state
+      // leaves storage untouched (SPEC S9).
+      if (storage?.get(CRITICAL_KEY, false) === true) $criticalOnly.set(true)
+    } catch {
+      /* fall through to the default (filter off) */
     }
     try {
       const savedProfile = storage?.get(PROFILE_KEY, '')

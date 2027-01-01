@@ -7,6 +7,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **Sıralama (SPEC S8).** Tek grid artık payload sırasında değil aciliyet sırasında çiziliyor:
+  önce attention kartları, sonra kota kartları binding (en düşük) penceresinin
+  `remaining_percent` değerine göre artan. Eşitlikte payload sırası korunuyor (stabil sort) ve
+  sıra tüm provider listesi üzerinden hesaplanıyor — bir kartı gizlemek kalanların göreli
+  sırasını değiştirmiyor. Balance şeridi, `No live quota` listesi ve `N tracked` değişmiyor.
+- **Critical only (SPEC S9).** Başlığa Hidden'ın yanına filtre toggle'ı eklendi. Açıkken yalnız
+  derdi olan görünüyor: binding penceresi turuncu bantta olan kota kartları
+  (`Math.round(remaining) <= 30`, `toneFor` ile aynı sınır) ve tüm attention kartları; balance
+  satırları ile `No live quota` listesi gizleniyor ve durum satırı ` · critical only` ile bitiyor.
+  `N tracked` gizli olmayan tüm tracked provider'ları saymaya devam ediyor. Hiç kritik yoksa boş
+  durum (`Nothing is below 30%.` + filtreyi kapatan buton) çiziliyor. Tercih dördüncü
+  plugin-scoped anahtar `critical-only-v1`; yalnız toggle'a basıldığında yazılıyor, varsayılan
+  kapalı hâl hiçbir şey yazmıyor.
+- **Tests.** `node --experimental-vm-modules --test desktop/plugin.test.mjs` → **29 test** (22
+  önce: 7 yeni S8 sıralama / S9 filtre testi). `python3 -m unittest discover -s tests` → **99
+  test**, değişmedi.
+
 ## [1.4.0] - 2027-01-01
 
 Both Mistral budget rows are drawn for any single-plugin install (fixes #2).
