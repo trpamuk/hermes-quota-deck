@@ -19,6 +19,16 @@
     "probe_seconds": 1.83,
     "cached": false,
     "cache_age_seconds": 0.0,
+    "profiles": [
+      {
+        "name": "default",
+        "path": "/home/you/.hermes",
+        "is_default": true,
+        "is_server": true,
+        "gateway_running": true,
+        "plugin_enabled": true
+      }
+    ],
     "providers": [
       {
         "id": "antigravity-acp",
