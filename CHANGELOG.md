@@ -7,8 +7,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.5.0] - 2027-01-01
+
+Sayfa tek bakışta cevap veriyor: en darılan sağlayıcı grid'in başında, **Critical only** filtresi
+sayfayı derdi olana indiriyor ve **runway** satırı pencerenin reset'e kadar dayanıp dayanmayacağını
+söylüyor (SPEC S8, S9, S10).
+
 ### Added
 
+- **Runway (SPEC S10).** Sayfa açıkken `/usage` zaten 120 sn'de bir okunuyor; her **başarılı** okuma
+  her provider penceresi için bir `{t, remaining_percent}` örneği olarak modül düzeyinde bellekte bir
+  halkaya yazılıyor (anahtar = profil + provider id + pencere etiketi + `reset_at`; anahtar başına en
+  fazla 48 örnek, 6 saatten eskisi atılıyor, son örnek 30 sn'den yeniyse aynı payload'ın tekrar
+  render'ı örnek eklemiyor). Hız, **mevcut** pencerenin en eski ve en yeni örneği arasındaki düşüş.
+  Satır yalnız kanıt tamamsa çiziliyor: ≥2 örnek, ≥5 dk yayılım, >0.5 pp düşüş, sayısal
+  `remaining_percent` ve gelecekte `reset_at`. Reset'ten önce tükeniyorsa
+  `Runway: out in 3h 20m — before it resets (in 4h)`, yetiyorsa
+  `Runway: lasts until reset at this pace`. Kanıt yoksa satır hiç yok — uydurma tahmin ve boş yer
+  tutucu yok. Renk `toneFor` ile aynı banttan; hero (S1) değişmiyor, runway aynı binding pencereyi
+  okuyup kendi sayısını yazmıyor. Yeni ağ çağrısı yok, `localStorage`'a örnek yazılmıyor, daemon yok.
 - **Sıralama (SPEC S8).** Tek grid artık payload sırasında değil aciliyet sırasında çiziliyor:
   önce attention kartları, sonra kota kartları binding (en düşük) penceresinin
   `remaining_percent` değerine göre artan. Eşitlikte payload sırası korunuyor (stabil sort) ve
@@ -22,9 +39,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   durum (`Nothing is below 30%.` + filtreyi kapatan buton) çiziliyor. Tercih dördüncü
   plugin-scoped anahtar `critical-only-v1`; yalnız toggle'a basıldığında yazılıyor, varsayılan
   kapalı hâl hiçbir şey yazmıyor.
-- **Tests.** `node --experimental-vm-modules --test desktop/plugin.test.mjs` → **29 test** (22
-  önce: 7 yeni S8 sıralama / S9 filtre testi). `python3 -m unittest discover -s tests` → **99
-  test**, değişmedi.
+- **Tests.** `node --experimental-vm-modules --test desktop/plugin.test.mjs` → **36 test** (22
+  önce: 7 yeni S8 sıralama / S9 filtre testi + 7 yeni S10 runway testi, hepsi yeşil).
+  `python3 -m unittest discover -s tests` → **99 test**, değişmedi.
 
 ## [1.4.0] - 2027-01-01
 

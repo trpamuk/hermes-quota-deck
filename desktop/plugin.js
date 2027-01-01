@@ -272,6 +272,112 @@ function bindingWindowOf(provider) {
   return worst
 }
 
+// ---------------------------------------------------------------- runway (S10)
+
+// A draining window says more than a snapshot. The page already re-reads
+// `/usage` every 120 s while it is open, so the samples come from reads that
+// happen anyway: no extra network call, no persistence, no daemon (SPEC S10).
+const RUNWAY_MAX_SAMPLES = 48
+const RUNWAY_HISTORY_MS = 6 * 60 * 60 * 1000
+const RUNWAY_SAMPLE_GAP_MS = 30_000
+const RUNWAY_MIN_SPAN_MS = 5 * 60_000
+const RUNWAY_MIN_DROP_PP = 0.5
+
+// Key → [{ t, remaining }], oldest first. Module level and memory only: it dies
+// with the page. The profile is part of the key because two profiles can expose
+// the same provider id with the same window label and reset time, and mixing
+// their samples would invent a slope neither of them had.
+const runwayHistory = new Map()
+
+const RUNWAY_SEP = '\u0000'
+
+function runwayKey(profile, providerId, label, resetAt) {
+  return [profile || '', providerId || '', label || '', resetAt || ''].join(RUNWAY_SEP)
+}
+
+function pruneRunwayHistory(now) {
+  const cutoff = now - RUNWAY_HISTORY_MS
+  for (const [key, ring] of runwayHistory) {
+    while (ring.length && ring[0].t < cutoff) ring.shift()
+    if (!ring.length) runwayHistory.delete(key)
+  }
+}
+
+/** One sample per provider window for every successful `/usage` payload. */
+function recordRunwaySamples(data, profile) {
+  const providers = data?.providers
+  if (!Array.isArray(providers)) return
+  const now = Date.now()
+  for (const provider of providers) {
+    for (const window of provider?.quota?.windows || []) {
+      const raw = window?.remaining_percent
+      if (raw === null || raw === undefined) continue
+      const remaining = Number(raw)
+      if (!Number.isFinite(remaining)) continue
+      const key = runwayKey(profile, provider?.id, window?.label, window?.reset_at)
+      const ring = runwayHistory.get(key) || []
+      const last = ring[ring.length - 1]
+      // The same payload rendered again (a toggle, a hover, a second pane) is
+      // not a new reading, so it must not become a sample.
+      if (last && now - last.t < RUNWAY_SAMPLE_GAP_MS) {
+        runwayHistory.set(key, ring)
+        continue
+      }
+      ring.push({ t: now, remaining })
+      while (ring.length > RUNWAY_MAX_SAMPLES) ring.shift()
+      runwayHistory.set(key, ring)
+    }
+  }
+  pruneRunwayHistory(now)
+}
+
+/** `3h 12m`, `4h`, `2d 3h` — never `4h 0m`. */
+function fmtSpan(ms) {
+  const total = Math.max(1, Math.round(ms / 60_000))
+  const days = Math.floor(total / 1440)
+  const hours = Math.floor((total % 1440) / 60)
+  const minutes = total % 60
+  if (days) return hours ? `${days}d ${hours}h` : `${days}d`
+  if (hours) return minutes ? `${hours}h ${minutes}m` : `${hours}h`
+  return `${minutes}m`
+}
+
+/**
+ * SPEC S10: does the binding window run dry before it resets? Returns null
+ * unless the evidence is all there — at least two samples, a span of 5 min or
+ * more, a drop above 0.5 pp, a numeric reading now, and a reset still in the
+ * future. Nothing shorter than that is turned into a forecast, and the line is
+ * simply absent when it cannot be justified.
+ */
+function runwayFor(provider, profile) {
+  const binding = bindingWindowOf(provider)
+  if (!binding) return null
+  const remaining = Number(binding.remaining)
+  if (!Number.isFinite(remaining)) return null
+  const resetMs = binding.reset_at ? new Date(binding.reset_at).getTime() : NaN
+  if (!Number.isFinite(resetMs)) return null
+  const now = Date.now()
+  if (resetMs <= now) return null
+  const ring = runwayHistory.get(runwayKey(profile, provider?.id, binding.window, binding.reset_at))
+  if (!ring || ring.length < 2) return null
+  const oldest = ring[0]
+  const newest = ring[ring.length - 1]
+  const span = newest.t - oldest.t
+  if (span < RUNWAY_MIN_SPAN_MS) return null
+  const drop = oldest.remaining - newest.remaining
+  if (!(drop > RUNWAY_MIN_DROP_PP)) return null
+  // Same reading the hero shows: the pace is judged against the window's own
+  // remaining quota, measured from now.
+  const msToEmpty = Math.max(0, remaining) / (drop / span)
+  const resetInMs = resetMs - now
+  const tone = toneFor(remaining)
+  if (msToEmpty >= resetInMs) return { tone, text: 'Runway: lasts until reset at this pace' }
+  return {
+    tone,
+    text: `Runway: out in ${fmtSpan(msToEmpty)} — before it resets (in ${fmtSpan(resetInMs)})`
+  }
+}
+
 // ---------------------------------------------------------------- data hooks
 
 function usagePath(profile, refresh) {
@@ -560,12 +666,15 @@ function QuotaWindow({ window, tz }) {
   })
 }
 
-function ProviderCard({ provider, isHidden, tz }) {
+function ProviderCard({ provider, isHidden, tz, profileKey }) {
   const windows = provider.quota?.windows || []
   const details = provider.quota?.details || []
   // The big number and its label suffix read the binding (worst) window.
   const hero = bindingWindowOf(provider)
   const plan = provider.quota?.plan
+  // The pace line speaks for that same binding window and never rewrites the
+  // hero's number (SPEC S10).
+  const runway = runwayFor(provider, profileKey)
 
   return jsxs('div', {
     'data-surface': 'quota',
@@ -596,6 +705,15 @@ function ProviderCard({ provider, isHidden, tz }) {
               }),
               jsx('span', { className: 'text-xs text-(--ui-text-tertiary)', children: `left · ${hero.window}` })
             ]
+          })
+        : null,
+      // The pace line only exists with evidence; without it there is no node at
+      // all — never an empty placeholder row (SPEC S10).
+      runway
+        ? jsx('div', {
+            className: 'text-[0.6875rem] font-medium',
+            style: { color: TONE_COLOR[runway.tone], opacity: isHidden ? DIM_STYLE.opacity : 1 },
+            children: runway.text
           })
         : null,
       jsx('div', {
@@ -767,7 +885,7 @@ function PageHeader({ profiles, profile, setProfile, isFetching, onRefresh, stat
   })
 }
 
-function providerListNodes({ providers, hiddenIds, tz, showHidden, criticalOnly, setCriticalOnly }) {
+function providerListNodes({ providers, hiddenIds, tz, showHidden, criticalOnly, setCriticalOnly, profileKey }) {
   // Urgency order is computed over the whole provider list, so the Hidden toggle
   // only decides visibility and never reorders what is left (SPEC S8).
   const ordered = orderByUrgency(providers)
@@ -803,7 +921,7 @@ function providerListNodes({ providers, hiddenIds, tz, showHidden, criticalOnly,
             if (surfaceOf(provider) === 'attention') {
               return jsx(AttentionCard, { provider, isHidden, tz }, provider.id)
             }
-            return jsx(ProviderCard, { provider, isHidden, tz }, provider.id)
+            return jsx(ProviderCard, { provider, isHidden, tz, profileKey }, provider.id)
           })
         }, 'tracked')
       : null,
@@ -859,6 +977,10 @@ function providerListNodes({ providers, hiddenIds, tz, showHidden, criticalOnly,
 function SingleUsagePage({ selected, profiles, server, hiddenIds, showHidden, setShowHidden, criticalOnly, setCriticalOnly }) {
   const queryProfile = selected
   const { data, error, isFetching, refetch } = useUsage(queryProfile, REFRESH_PAGE_MS)
+  const profileKey = usageKey(queryProfile)
+  // A successful read is one sample per window in the runway ring (SPEC S10).
+  // The 30 s guard inside makes a repeat render of the same payload harmless.
+  if (data && !error) recordRunwaySamples(data, profileKey)
   const tz = data?.timezone || ''
   const shownProfile = selected || server?.name || data?.profile || ''
   const allProviders = data?.providers || []
@@ -952,7 +1074,7 @@ function SingleUsagePage({ selected, profiles, server, hiddenIds, showHidden, se
               className: 'text-[0.6875rem] text-(--ui-text-quaternary)',
               children: 'This backend is running an older copy of the plugin (no per-profile data), so the profile picker is hidden — quit and relaunch the Hermes desktop app to load the current backend.'
             }),
-        ...providerListNodes({ providers, hiddenIds, tz, showHidden, criticalOnly, setCriticalOnly }),
+        ...providerListNodes({ providers, hiddenIds, tz, showHidden, criticalOnly, setCriticalOnly, profileKey }),
         jsx('div', {
           className: 'text-[0.6875rem] text-(--ui-text-quaternary)',
           children: '✕ hides a provider.'
@@ -965,6 +1087,10 @@ function SingleUsagePage({ selected, profiles, server, hiddenIds, showHidden, se
 function ProfileUsagePane({ row, selected, hiddenIds, showHidden, refetchers, criticalOnly, setCriticalOnly }) {
   const queryProfile = profileQueryFor(row, selected)
   const { data, error, isFetching, refetch } = useUsage(queryProfile, REFRESH_PAGE_MS)
+  // Each pane keeps its own profile's samples: two panes open on the same
+  // provider id must never be averaged into one slope (SPEC S10).
+  const profileKey = usageKey(queryProfile)
+  if (data && !error) recordRunwaySamples(data, profileKey)
   useEffect(() => {
     refetchers.set(row.name, refetch)
     return () => {
@@ -1008,7 +1134,7 @@ function ProfileUsagePane({ row, selected, hiddenIds, showHidden, refetchers, cr
         children: `Showing the last good response for ${row.name} — refresh failed.`
       }, 'stale'))
     }
-    body.push(...providerListNodes({ providers: allProviders, hiddenIds, tz, showHidden, criticalOnly, setCriticalOnly }))
+    body.push(...providerListNodes({ providers: allProviders, hiddenIds, tz, showHidden, criticalOnly, setCriticalOnly, profileKey }))
   }
 
   return jsxs('section', {

@@ -3,6 +3,6 @@
   "label": "Quota Deck",
   "description": "Live multi-profile subscription-quota deck for every AI provider Hermes routes to (including Mistral Vibe/API & Antigravity ACP)",
   "icon": "Graph",
-  "version": "1.4.0",
+  "version": "1.5.0",
   "api": "plugin_api.py"
 }

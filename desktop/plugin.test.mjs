@@ -5,12 +5,14 @@ import vm from 'node:vm'
 
 // Exercise the registered page with SDK/React stubs, not provider credentials or
 // the Python backend. These are rendering tests, not polling/lifecycle tests.
-async function pageHarness(initialQuery, saved = {}, profilesQuery = { data: undefined }) {
+async function pageHarness(initialQuery, saved = {}, profilesQuery = { data: undefined }, options = {}) {
   let query = initialQuery
   let queryOptions = null
   const contributions = []
   const storageSets = []
-  const context = vm.createContext({ Date, Math, Number, String, encodeURIComponent })
+  // `options.Date` injects a controllable clock (the runway tests need one);
+  // otherwise the realm's real Date is used.
+  const context = vm.createContext({ Date: options.Date || Date, Math, Number, String, encodeURIComponent })
   const source = readFileSync(new URL('./plugin.js', import.meta.url), 'utf8')
   const module = new vm.SourceTextModule(source, { context })
   const atom = initial => {
@@ -71,7 +73,7 @@ async function pageHarness(initialQuery, saved = {}, profilesQuery = { data: und
 // Harness for the multi-pane "All profiles" view: every usage query is answered
 // per profile key, and query keys are logged so tests can assert which profiles
 // were actually read (and that disabled ones never were).
-async function allProfilesHarness({ profiles = profileRows(), saved = {}, usage = {} } = {}) {
+async function allProfilesHarness({ profiles = profileRows(), saved = {}, usage = {}, clock = null } = {}) {
   let profilesState = { data: { profiles } }
   const usageState = new Map(Object.entries(usage))
   const usageQueries = new Map()
@@ -79,7 +81,7 @@ async function allProfilesHarness({ profiles = profileRows(), saved = {}, usage 
   const restCalls = []
   const contributions = []
   const storageSets = []
-  const context = vm.createContext({ Date, Math, Number, String, encodeURIComponent })
+  const context = vm.createContext({ Date: clock ? clock.Date : Date, Math, Number, String, encodeURIComponent })
   const source = readFileSync(new URL('./plugin.js', import.meta.url), 'utf8')
   const module = new vm.SourceTextModule(source, { context })
   const atom = initial => {
@@ -739,6 +741,43 @@ const mixedPayload = () => ({
   ]
 })
 
+// ------------------------------------------------- v1.5 S10 runway
+
+// A controllable clock for the vm context: `Date.now()` and `new Date()` follow
+// it, while `new Date(iso)` still parses real timestamps (the plugin reads both).
+const fakeClock = startIso => {
+  let now = new Date(startIso).getTime()
+  const Clock = class extends Date {
+    constructor(...args) {
+      if (args.length) super(...args)
+      else super(now)
+    }
+    static now() { return now }
+  }
+  return {
+    Date: Clock,
+    set: iso => { now = new Date(iso).getTime() },
+    advance: ms => { now += ms }
+  }
+}
+
+const RUNWAY_CLASS = 'text-[0.6875rem] font-medium'
+const runwayNodes = tree => findAll(tree, n => n.props?.className === RUNWAY_CLASS)
+const runwayText = tree => runwayNodes(tree).map(n => n.props.children).join(' | ')
+
+const T0 = '2030-01-15T08:00:00Z'
+// The reset sits 4 h after the SECOND reading (T0 + 40 min), which is the point
+// the spec's copy is measured from.
+const RESET_AT = '2030-01-15T12:40:00Z'
+
+const runwayPayload = (remaining, resetAt = RESET_AT, providerId = 'anthropic') => ({
+  timezone: 'UTC', generated_at: T0, profile: 'default',
+  providers: [{
+    id: providerId, label: 'Claude', surface: 'quota',
+    quota: { available: true, windows: [{ label: 'Weekly', remaining_percent: remaining, reset_at: resetAt }] }
+  }]
+})
+
 const gridOf = tree => findAll(tree, n => n.type === 'div' && n.props?.className === 'grid gap-3')
 // Surfaces of the ONE grid, in render order — the balance strip and the no-quota
 // list are outside it and are asserted through the page text.
@@ -867,4 +906,127 @@ test('S9: nothing critical is an empty state whose button restores the full page
   assert.equal(findAll(back, n => n.type === 'EmptyState').length, 0)
   assert.deepEqual(heroes(back), ['90%'])
   assert.deepEqual(harness.storageSets.at(-1), ['critical-only-v1', false])
+})
+
+// ---------------------------------------------------- v1.5 S10 runway line
+
+const singleHarness = (clock, data) =>
+  pageHarness({ data }, single(), { data: { profiles: profileRows() } }, { Date: clock.Date })
+
+test('S10(a): two samples 40 min apart with a 6 pp drop render "out in … before it resets"', async () => {
+  const clock = fakeClock(T0)
+  const harness = await singleHarness(clock, runwayPayload(34.82))
+  // First successful read: one sample, which is not yet evidence of a pace.
+  assert.equal(runwayNodes(harness.renderPage()).length, 0)
+
+  clock.set('2030-01-15T08:40:00Z')
+  harness.setQuery({ data: runwayPayload(28.82) })
+  const tree = harness.renderPage()
+  const text = runwayText(tree)
+
+  // 6 pp over 40 min = 0.15 pp/min, so 28.82 pp lasts 192 min; the reset is 4 h out.
+  assert.equal(runwayNodes(tree).length, 1)
+  assert.equal(text, 'Runway: out in 3h 12m — before it resets (in 4h)')
+  // The hero keeps its own number: the runway never replaces it (SPEC S1).
+  assert.deepEqual(heroes(tree), ['28.82%'])
+  // Tone follows the same colour rules as the hero's window.
+  assert.equal(runwayNodes(tree)[0].props.style.color, 'var(--ui-orange)')
+})
+
+test('S10(b): two samples only 3 min apart are not a long enough span — no line', async () => {
+  const clock = fakeClock(T0)
+  const harness = await singleHarness(clock, runwayPayload(34.82))
+  harness.renderPage()
+
+  clock.set('2030-01-15T08:03:00Z')
+  harness.setQuery({ data: runwayPayload(28.82) })
+  const tree = harness.renderPage()
+  assert.equal(runwayNodes(tree).length, 0)
+  assert.doesNotMatch(textOf(tree), /Runway/)
+})
+
+test('S10(c): a changed reset_at is a new window, so its single sample draws no line', async () => {
+  const clock = fakeClock(T0)
+  const harness = await singleHarness(clock, runwayPayload(34.82))
+  harness.renderPage()
+
+  // Same provider, same label, 6 pp lower — but the window reset in between.
+  clock.set('2030-01-15T08:40:00Z')
+  harness.setQuery({ data: runwayPayload(28.82, '2030-01-15T20:00:00Z') })
+  const tree = harness.renderPage()
+  assert.equal(runwayNodes(tree).length, 0)
+  assert.doesNotMatch(textOf(tree), /Runway/)
+})
+
+test('S10(d): a window without reset_at never gets a runway line', async () => {
+  const clock = fakeClock(T0)
+  const noReset = remaining => ({
+    timezone: 'UTC', generated_at: T0, profile: 'default',
+    providers: [{
+      id: 'anthropic', label: 'Claude', surface: 'quota',
+      quota: { available: true, windows: [{ label: 'Weekly', remaining_percent: remaining }] }
+    }]
+  })
+  const harness = await singleHarness(clock, noReset(34.82))
+  harness.renderPage()
+
+  clock.set('2030-01-15T08:40:00Z')
+  harness.setQuery({ data: noReset(28.82) })
+  const tree = harness.renderPage()
+  assert.equal(runwayNodes(tree).length, 0)
+  assert.doesNotMatch(textOf(tree), /Runway/)
+})
+
+test('S10(e): one render is one sample — no line and no empty placeholder row', async () => {
+  const clock = fakeClock(T0)
+  const harness = await singleHarness(clock, runwayPayload(28.82))
+  const tree = harness.renderPage()
+  harness.renderPage()
+
+  assert.equal(runwayNodes(tree).length, 0)
+  // Nothing is left behind in its place: no empty div, no "Runway" text at all.
+  assert.doesNotMatch(textOf(tree), /Runway/)
+  assert.equal(findAll(tree, n => n.type === 'div' && n.props?.children === '').length, 0)
+  assert.deepEqual(heroes(tree), ['28.82%'])
+})
+
+test('S10: a slow drain reads "lasts until reset at this pace"', async () => {
+  const clock = fakeClock(T0)
+  const harness = await singleHarness(clock, runwayPayload(60))
+  harness.renderPage()
+
+  // 5 pp in 40 min = 0.125 pp/min, so 55 pp lasts ~7 h 20 m — past the 4 h reset.
+  clock.set('2030-01-15T08:40:00Z')
+  harness.setQuery({ data: runwayPayload(55) })
+  const tree = harness.renderPage()
+  assert.equal(runwayText(tree), 'Runway: lasts until reset at this pace')
+  assert.equal(runwayNodes(tree)[0].props.style.color, 'var(--ui-green)')
+})
+
+test('S10: re-rendering the same payload inside 30 s adds no sample, so the pace cannot move', async () => {
+  const clock = fakeClock(T0)
+  const harness = await singleHarness(clock, runwayPayload(60))
+  harness.renderPage()
+
+  clock.set('2030-01-15T08:40:00Z')
+  harness.setQuery({ data: runwayPayload(55) })
+  assert.equal(runwayText(harness.renderPage()), 'Runway: lasts until reset at this pace')
+
+  // 10 s later a wildly different number arrives: it is the same read re-rendered,
+  // not a new sample — with it in the ring the line would claim "out in 4m".
+  clock.set('2030-01-15T08:40:10Z')
+  harness.setQuery({ data: runwayPayload(5) })
+  const tree = harness.renderPage()
+  // The pace is still the 60→55 slope (0.125 pp/min), so 5 pp lasts 40 min. Had
+  // the 5 pp reading entered the ring as a sample, the slope would be 55 pp over
+  // 40 min and the line would read "out in 4m".
+  assert.equal(runwayText(tree), 'Runway: out in 40m — before it resets (in 4h)')
+  assert.doesNotMatch(runwayText(tree), /out in 4m /)
+  assert.equal(runwayNodes(tree).length, 1)
+
+  // Once the 30 s guard has passed the same reading IS a sample, and the pace
+  // follows it: 55 pp over 41 min.
+  clock.set('2030-01-15T08:41:00Z')
+  const after = harness.renderPage()
+  assert.equal(runwayText(after), 'Runway: out in 4m — before it resets (in 3h 59m)')
 })
